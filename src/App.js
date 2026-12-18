@@ -767,19 +767,64 @@ const ResumeSheet = React.forwardRef(function ResumeSheet({ state }, ref) {
  * (Tailwind v3 instead: @tailwind base/components/utilities directives
  * in index.css + content paths in tailwind.config.js.)
  */
-function ensureTailwind() {
-  if (typeof document === 'undefined') return;
+function tailwindIsActive() {
   const probe = document.createElement('div');
   probe.className = 'hidden'; // Tailwind utility — internal CSS doesn't define it
   document.body.appendChild(probe);
-  const tailwindActive = window.getComputedStyle(probe).display === 'none';
+  const active = window.getComputedStyle(probe).display === 'none';
   probe.remove();
-  if (!tailwindActive && !document.querySelector('script[data-prs-tailwind]')) {
+  return active;
+}
+
+/**
+ * Resolves once Tailwind utilities actually apply. The CDN script loads
+ * asynchronously AFTER first paint, so without waiting, the page first
+ * renders unstyled (only internal CSS) and only snaps into shape on the
+ * next interaction/re-render. The app therefore shows a splash screen
+ * (styled with inline CSS only) until this resolves — no click needed.
+ */
+function ensureTailwind() {
+  if (typeof document === 'undefined') return Promise.resolve();
+  if (tailwindIsActive()) return Promise.resolve(); // proper setup — instant
+
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; resolve(); } };
+    // Never trap the user on the splash if the CDN is blocked/offline.
+    const timeout = setTimeout(finish, 4000);
+
+    const onReady = () => {
+      // Nudge the Play CDN's DOM observer, then wait until a utility
+      // class verifiably applies before revealing the UI.
+      document.documentElement.classList.add('prs-tailwind-loaded');
+      let tries = 0;
+      const check = () => {
+        if (tailwindIsActive() || ++tries > 60) {
+          clearTimeout(timeout);
+          requestAnimationFrame(() => requestAnimationFrame(finish));
+        } else {
+          setTimeout(check, 50);
+        }
+      };
+      check();
+    };
+
+    const existing = document.querySelector('script[data-prs-tailwind]');
+    if (existing) {
+      if (window.tailwind) onReady();
+      else {
+        existing.addEventListener('load', onReady);
+        existing.addEventListener('error', finish);
+      }
+      return;
+    }
     const s = document.createElement('script');
     s.src = 'https://cdn.tailwindcss.com';
     s.dataset.prsTailwind = 'true';
+    s.onload = onReady;
+    s.onerror = finish;
     document.head.appendChild(s);
-  }
+  });
 }
 
 export default function App() {
@@ -794,11 +839,17 @@ export default function App() {
   const [showIncomplete, setShowIncomplete] = useState(false);
   const [downloading, setDownloading] = useState(null); // 'pdf' | 'docx'
   const [toasts, setToasts] = useState([]);
+  const [uiReady, setUiReady] = useState(false);
   const fileRef = useRef(null);
   const sheetRef = useRef(null);
 
-  /* Load Tailwind from CDN if the host project hasn't configured it */
-  useEffect(() => { ensureTailwind(); }, []);
+  /* Wait for Tailwind (project setup or CDN fallback) before first paint
+     of the real UI, so it never flashes unstyled. */
+  useEffect(() => {
+    let cancelled = false;
+    ensureTailwind().then(() => { if (!cancelled) setUiReady(true); });
+    return () => { cancelled = true; };
+  }, []);
 
   /* Ephemeral session: refresh starts clean, navigation auto-saves */
   useEffect(() => {
@@ -1266,6 +1317,35 @@ export default function App() {
 
   const ring = 2 * Math.PI * 26;
 
+  /* Splash while Tailwind loads — inline styles only, zero utility
+     classes, so it looks correct even before Tailwind arrives. With a
+     proper Tailwind setup this resolves instantly and never shows. */
+  if (!uiReady) {
+    return (
+      <div style={{
+        minHeight: '100vh', display: 'flex', flexDirection: 'column',
+        alignItems: 'center', justifyContent: 'center', gap: 16,
+        fontFamily: "'Inter', system-ui, sans-serif", color: '#e0e7ff',
+        background: 'linear-gradient(120deg, #0f172a 0%, #1e1b4b 46%, #312e81 100%)',
+      }}>
+        <style>{INTERNAL_CSS}</style>
+        <div style={{
+          width: 56, height: 56, borderRadius: 16, display: 'flex',
+          alignItems: 'center', justifyContent: 'center', color: '#fff',
+          background: 'linear-gradient(135deg, #6366f1, #a855f7, #d946ef)',
+          boxShadow: '0 12px 32px -8px rgba(99,102,241,.55)',
+        }}>
+          <FileText size={26} />
+        </div>
+        <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em', color: '#fff' }}>
+          ProResume Studio
+        </div>
+        <Loader2 size={22} className="prs-spin" style={{ color: '#a5b4fc' }} />
+        <div style={{ fontSize: 13, color: '#a5b4fc' }}>Loading your resume builder…</div>
+      </div>
+    );
+  }
+
   return (
     <div className="prs-root min-h-screen font-sans text-slate-800">
       <style>{INTERNAL_CSS}</style>
@@ -1663,6 +1743,8 @@ const INTERNAL_CSS = `
 .prs-pop { animation: prsPop .28s ease both; }
 .prs-fade { animation: prsFade .22s ease both; }
 .prs-toast { animation: prsToast .3s ease both; }
+@keyframes prsSpin { to { transform: rotate(360deg); } }
+.prs-spin { animation: prsSpin .9s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
   .prs-step, .prs-pop, .prs-fade, .prs-toast { animation: none; }
 }
