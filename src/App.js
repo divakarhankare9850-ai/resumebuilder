@@ -3,9 +3,16 @@
  * ---------------------------------------------------------
  * Single-file React version (polished UI).
  *
- * Setup: Tailwind CSS in your project + `npm install lucide-react`
- * That's it — PDF/DOCX import & export libraries are loaded on demand
- * from CDN inside this file, so no other packages are needed.
+ * Setup: `npm install lucide-react` — that's the only required package.
+ * Tailwind: if your project already has Tailwind configured, it is used
+ * as-is. If not (e.g. a fresh Vite app deployed to Vercel, where the UI
+ * would otherwise render without utility CSS), this file detects the
+ * missing utilities and loads Tailwind from CDN automatically, so the
+ * single file works with zero CSS setup. For a production build you can
+ * still add Tailwind properly (see the note in ensureTailwind below) —
+ * the CDN fallback then simply never triggers.
+ * PDF/DOCX import & export libraries are also loaded on demand from CDN
+ * inside this file, so no other packages are needed.
  * Styling = Tailwind utility classes + internal CSS (<style> below).
  *
  * Features preserved from the original:
@@ -15,1657 +22,1692 @@
  * Download PDF · Download DOCX · Print.
  */
 
- import React, { useEffect, useMemo, useRef, useState } from 'react';
- import {
-   AlertTriangle, ArrowLeft, ArrowRight, Award, Briefcase, Check, CheckCircle2,
-   Download, Eye, FileDown, FileText, FileUp, FolderKanban, GraduationCap,
-   Languages, Link2, Loader2, Mail, MapPin, Phone, Plus, Printer, ShieldCheck,
-   Sparkles, Target, Trash2, Trophy, Upload, User, Wand2, Wrench, X,
- } from 'lucide-react';
- 
- /* ============================================================================
-    1. CONSTANTS, STATE SHAPES & SAMPLE DATA
-    ============================================================================ */
- 
- const STORAGE_KEY = 'proresume_ephemeral_session_v1';
- 
- const STEPS = [
-   { id: 1, short: 'Header', title: 'Header & Contact Information', icon: User, hint: 'Who you are and how recruiters reach you' },
-   { id: 2, short: 'Objective', title: 'Career Objective', icon: Target, hint: 'Your target role in 2–3 sharp lines' },
-   { id: 3, short: 'Skills', title: 'Key Skills', icon: Sparkles, hint: 'Functional strengths, tools and languages' },
-   { id: 4, short: 'Education', title: 'Education History', icon: GraduationCap, hint: 'MBA → Graduation → HSC → SSC' },
-   { id: 5, short: 'Experience', title: 'Internships & Work Experience', icon: Briefcase, hint: 'Roles with quantified impact bullets' },
-   { id: 6, short: 'Projects', title: 'Academic & Live Projects', icon: FolderKanban, hint: 'Live, capstone and research projects' },
-   { id: 7, short: 'Leadership', title: 'Leadership & Achievements', icon: Trophy, hint: 'Positions of responsibility and wins' },
-   { id: 8, short: 'Certs & Interests', title: 'Certifications & Interests', icon: Award, hint: 'Credentials and what you enjoy' },
- ];
- 
- const getEmptyState = () => ({
-   header: { fullName: '', headline: '', specializations: '', location: '', phone: '', email: '', linkedin: '' },
-   objective: '',
-   skills: { functional: '', tools: '', languages: '' },
-   education: [{ degreeAndInst: '', score: '', year: '' }],
-   experience: { totalExperience: '', items: [{ roleAndCompany: '', duration: '', bullets: [''] }] },
-   projects: [{ title: '', duration: '', bullets: [''] }],
-   leadership: [''],
-   certifications: [{ nameAndIssuer: '', date: '' }],
-   interests: '',
- });
- 
- const getSampleState = () => ({
-   header: {
-     fullName: 'FIRSTNAME LASTNAME',
-     headline: 'MBA, Marketing',
-     specializations: 'Brand Management · Market Research · Sales Strategy',
-     location: 'Mumbai, Maharashtra',
-     phone: '+91 XXXXX XXXXX',
-     email: 'firstname.lastname@email.com',
-     linkedin: 'linkedin.com/in/yourname',
-   },
-   objective: 'To secure a Brand Management Trainee role in the FMCG sector, leveraging my market research and consumer insight skills to drive brand growth and market share.',
-   skills: {
-     functional: 'Brand management, market research, consumer insights, sales and distribution',
-     tools: 'Advanced Excel, Power BI, SPSS, Google Analytics, Canva',
-     languages: 'English, Hindi, Marathi',
-   },
-   education: [
-     { degreeAndInst: 'MBA, Marketing, ABC Institute of Management, University of Mumbai', score: 'CGPA 8.2', year: '2025 – 2027' },
-     { degreeAndInst: 'BBA, XYZ College, University of Mumbai', score: 'CGPA 8.5', year: '2025' },
-     { degreeAndInst: 'HSC, Commerce, Maharashtra State Board', score: '82%', year: '2022' },
-     { degreeAndInst: 'SSC, Maharashtra State Board', score: '88%', year: '2020' },
-   ],
-   experience: {
-     totalExperience: '24 months',
-     items: [
-       {
-         roleAndCompany: 'Summer Intern, Marketing, ABC Consumer Products Ltd, Mumbai',
-         duration: 'Apr 2026 – Jun 2026',
-         bullets: [
-           'Analysed 12 months of sales data across 40 distributors to flag 3 underperforming territories',
-           'Surveyed 150 retailers; recommendations adopted in the Q3 trade scheme',
-         ],
-       },
-       {
-         roleAndCompany: 'Sales Executive, XYZ Paints Ltd, Pune',
-         duration: 'Jul 2023 – Jun 2025',
-         bullets: [
-           'Managed 25 dealer accounts worth ₹40 lakh a month; achieved 112% of the annual target',
-           'Onboarded 8 new dealers in 2 untapped districts, adding ₹6 lakh in monthly sales',
-         ],
-       },
-     ],
-   },
-   projects: [
-     {
-       title: 'Live Project: Go-to-market plan for a new snack brand',
-       duration: 'Sep 2026 – Nov 2026',
-       bullets: ['Built the launch plan from 200 consumer responses and a map of 6 competitors'],
-     },
-   ],
-   leadership: [
-     'Marketing Club Member: organised 3 industry talks with 200+ attendees',
-     'Winner, inter B-school case competition 2026, among 60 teams',
-     'Placement Committee Representative: coordinated 15+ recruiter visits for a batch of 120',
-   ],
-   certifications: [
-     { nameAndIssuer: 'Google Analytics Certification, Google', date: 'Jan 2026' },
-     { nameAndIssuer: 'Power BI Data Analyst, Microsoft', date: 'Mar 2026' },
-   ],
-   interests: 'Trekking, reading business biographies, chess',
- });
- 
- /* ============================================================================
-    2. MISSING-DETAILS AUDIT ENGINE (pure — same rules as the original)
-    ============================================================================ */
- 
- function auditResume(state) {
-   const missing = [];
-   const { header, objective, skills, education, experience, projects, leadership, certifications, interests } = state;
-   const blank = (v) => !String(v || '').trim();
- 
-   if (blank(header.fullName)) missing.push({ step: 1, label: 'Full Name' });
-   if (blank(header.headline)) missing.push({ step: 1, label: 'Degree / Headline' });
-   if (blank(header.specializations)) missing.push({ step: 1, label: 'Core Focus Areas' });
-   if (blank(header.location)) missing.push({ step: 1, label: 'City, State' });
-   if (blank(header.phone)) missing.push({ step: 1, label: 'Phone Number' });
-   if (blank(header.email)) missing.push({ step: 1, label: 'Email Address' });
-   if (blank(header.linkedin)) missing.push({ step: 1, label: 'LinkedIn URL' });
-   if (blank(objective)) missing.push({ step: 2, label: 'Career Objective' });
-   if (blank(skills.functional)) missing.push({ step: 3, label: 'Functional Skills' });
-   if (blank(skills.tools)) missing.push({ step: 3, label: 'Tools & Software' });
-   if (blank(skills.languages)) missing.push({ step: 3, label: 'Languages Known' });
- 
-   const validEdu = education.filter((e) => e.degreeAndInst.trim() || e.score.trim() || e.year.trim());
-   if (validEdu.length === 0) missing.push({ step: 4, label: 'Education History' });
-   else if (validEdu.some((e) => !e.score.trim() || !e.year.trim()))
-     missing.push({ step: 4, label: 'Education CGPA/% or Year' });
- 
-   const validExp = experience.items.filter((e) => e.roleAndCompany.trim() || e.bullets.some((b) => b.trim()));
-   if (validExp.length === 0) missing.push({ step: 5, label: 'Internships / Work Experience' });
-   else if (validExp.some((e) => !e.duration.trim()))
-     missing.push({ step: 5, label: 'Experience Dates/Duration' });
- 
-   if (!projects.some((p) => p.title.trim() || p.bullets.some((b) => b.trim())))
-     missing.push({ step: 6, label: 'Projects' });
-   if (!leadership.some((l) => l.trim())) missing.push({ step: 7, label: 'Leadership & Achievements' });
-   if (!certifications.some((c) => c.nameAndIssuer.trim() || c.date.trim()))
-     missing.push({ step: 8, label: 'Certifications' });
-   if (blank(interests)) missing.push({ step: 8, label: 'Interests & Hobbies' });
- 
-   return missing;
- }
- const TOTAL_CHECKS = 18; // max audit entries — drives the completeness meter
- 
- /* ============================================================================
-    3. HEURISTIC RESUME PARSER (imported PDF/DOCX text → template sections)
-    ============================================================================ */
- 
- function parseResumeRawText(rawText) {
-   const state = getEmptyState();
-   const lines = rawText.split(/\r?\n/).map((l) => l.replace(/ /g, ' ').trim()).filter(Boolean);
- 
-   const SECTION_RULES = [
-     { key: 'objective', regex: /^(career\s*objective|objective|professional\s*summary|executive\s*summary|summary|profile|about\s*me)\b[:\-]?$/i },
-     { key: 'skills', regex: /^(key\s*skills|core\s*skills|technical\s*skills|skills|core\s*competencies|areas\s*of\s*expertise|skills\s*&\s*competencies)\b[:\-]?$/i },
-     { key: 'education', regex: /^(education|academic\s*qualification|academic\s*qualifications|educational\s*qualification|academic\s*background|academics)\b[:\-]?$/i },
-     { key: 'experience', regex: /^(internships?\s*(&|and)?\s*work\s*experience|work\s*experience|professional\s*experience|experience|employment\s*history|internships?|summer\s*internship)\b[:\-]?$/i },
-     { key: 'projects', regex: /^(projects|academic\s*projects|live\s*projects|key\s*projects|research\s*projects)\b[:\-]?$/i },
-     { key: 'leadership', regex: /^(leadership\s*(&|and)?\s*achievements?|positions?\s*of\s*responsibility|extra[\s-]*curricular(\s*activities)?|achievements?|awards?\s*(&|and)?\s*achievements?|honors?\s*(&|and)?\s*awards?)\b[:\-]?$/i },
-     { key: 'certifications', regex: /^(certifications?|courses?\s*(&|and)?\s*certifications?|licenses?\s*(&|and)?\s*certifications?|professional\s*certifications?)\b[:\-]?$/i },
-     { key: 'interests', regex: /^(interests?|hobbies|interests?\s*(&|and)?\s*hobbies|personal\s*interests?)\b[:\-]?$/i },
-   ];
-   const detectSection = (line) => {
-     const clean = line.replace(/[:\-–—|]+$/, '').trim();
-     if (clean.length > 55) return null;
-     const rule = SECTION_RULES.find((r) => r.regex.test(clean));
-     return rule ? rule.key : null;
-   };
- 
-   const buckets = { header: [], objective: [], skills: [], education: [], experience: [], projects: [], leadership: [], certifications: [], interests: [] };
-   let current = 'header';
-   for (const line of lines) {
-     const matched = detectSection(line);
-     if (matched) current = matched;
-     else buckets[current].push(line);
-   }
- 
-   /* Header & contact */
-   const top = lines.slice(0, 12).join(' | ');
-   const email = top.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-   if (email) state.header.email = email[0];
-   const phone = top.match(/(?:\+91[\s-]?)?(?:\d[\s-]?){10,12}/);
-   if (phone && phone[0].replace(/\D/g, '').length >= 10) state.header.phone = phone[0].trim();
-   const linkedin = top.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[a-zA-Z0-9_-]+/i);
-   if (linkedin) state.header.linkedin = linkedin[0].replace(/^https?:\/\/(www\.)?/i, '');
- 
-   const nonContact = [];
-   (buckets.header.length ? buckets.header : lines.slice(0, 4)).forEach((line) => {
-     const kept = [];
-     line.split(/\s*\|\s*|\s*•\s*|\t+/).map((t) => t.trim()).filter(Boolean).forEach((tok) => {
-       if (state.header.email && tok.includes(state.header.email)) return;
-       if (state.header.phone && tok.includes(state.header.phone)) return;
-       if (state.header.linkedin && tok.toLowerCase().includes('linkedin.com')) return;
-       if (!state.header.location && /^[A-Z][a-zA-Z\s]+,\s*[A-Z][a-zA-Z\s]+$/.test(tok) &&
-           !/(MBA|BBA|B\.Tech|B\.Com|Management|Marketing|Finance)/i.test(tok)) {
-         state.header.location = tok;
-         return;
-       }
-       kept.push(tok);
-     });
-     if (kept.length) nonContact.push(kept);
-   });
-   if (nonContact.length) {
-     state.header.fullName = nonContact[0][0] || '';
-     if (nonContact.length > 1) {
-       state.header.headline = nonContact[1][0] || '';
-       if (nonContact[1].length > 1) state.header.specializations = nonContact[1].slice(1).join(' · ');
-     }
-   }
- 
-   if (buckets.objective.length) state.objective = buckets.objective.join(' ').replace(/\s+/g, ' ').trim();
- 
-   /* Skills */
-   if (buckets.skills.length) {
-     let categorized = false;
-     const rest = [];
-     buckets.skills.forEach((line) => {
-       const fn = line.match(/^(?:functional(?:\s*skills)?|domain(?:\s*skills)?|core\s*skills)\s*[:\-]\s*(.+)$/i);
-       const tl = line.match(/^(?:tools?(?:\s*&\s*software)?|software|technical(?:\s*skills)?|technologies)\s*[:\-]\s*(.+)$/i);
-       const lg = line.match(/^(?:languages?(?:\s*known)?)\s*[:\-]\s*(.+)$/i);
-       if (fn) { state.skills.functional = fn[1].trim(); categorized = true; }
-       else if (tl) { state.skills.tools = tl[1].trim(); categorized = true; }
-       else if (lg) { state.skills.languages = lg[1].trim(); categorized = true; }
-       else rest.push(line.replace(/^[•\-*▪]\s*/, ''));
-     });
-     if (rest.length && (!categorized || !state.skills.functional)) state.skills.functional = rest.join(', ');
-   }
- 
-   const extractDateAndTitle = (line) => {
-     const clean = line.replace(/^[•\-*▪]\s*/, '').trim();
-     const m = clean.match(/((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}\s*(?:[-–—to]+\s*(?:Present|Current|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}))?|\b20\d{2}\s*[-–—]\s*(?:20\d{2}|Present|Current)\b|\b20\d{2}\b)$/i);
-     return m
-       ? { left: clean.slice(0, m.index).replace(/[\s|,\-–—]+$/, '').trim(), date: m[1].trim() }
-       : { left: clean, date: '' };
-   };
- 
-   /* Education */
-   if (buckets.education.length) {
-     const entries = [];
-     buckets.education.forEach((line) => {
-       const { left, date } = extractDateAndTitle(line);
-       let degreeAndInst = left;
-       let score = '';
-       const sm = left.match(/(?:\|\s*)?((?:CGPA|GPA|Percentage|Marks)\s*[:\-]?\s*\d+(?:\.\d+)?%?|\b\d{2}(?:\.\d+)?%)/i);
-       if (sm) {
-         score = sm[1].trim();
-         degreeAndInst = left.replace(sm[0], '').replace(/[\s|,\-–—]+$/, '').trim();
-       }
-       if (degreeAndInst || score || date) entries.push({ degreeAndInst, score, year: date });
-     });
-     if (entries.length) state.education = entries;
-   }
- 
-   const parseItemized = (block) => {
-     const items = [];
-     let cur = null;
-     block.forEach((line) => {
-       const isBullet = /^[•\-*▪●◦]\s+/.test(line);
-       const { left, date } = extractDateAndTitle(line);
-       if (!isBullet && (date || !cur)) {
-         if (cur) items.push(cur);
-         cur = { title: left, duration: date, bullets: [] };
-       } else if (cur) cur.bullets.push(line.replace(/^[•\-*▪●◦]\s*/, '').trim());
-       else cur = { title: left, duration: date, bullets: [] };
-     });
-     if (cur) items.push(cur);
-     return items;
-   };
- 
-   /* Experience */
-   if (buckets.experience.length) {
-     const expLines = [];
-     buckets.experience.forEach((line) => {
-       const total = line.match(/^total\s*(?:work\s*)?experience\s*[:\-]\s*(.+)$/i);
-       if (total) state.experience.totalExperience = total[1].trim();
-       else expLines.push(line);
-     });
-     const parsed = parseItemized(expLines);
-     if (parsed.length)
-       state.experience.items = parsed.map((i) => ({
-         roleAndCompany: i.title, duration: i.duration, bullets: i.bullets.length ? i.bullets : [''],
-       }));
-   }
- 
-   /* Projects / leadership / certifications / interests */
-   if (buckets.projects.length) {
-     const parsed = parseItemized(buckets.projects);
-     if (parsed.length)
-       state.projects = parsed.map((i) => ({ title: i.title, duration: i.duration, bullets: i.bullets.length ? i.bullets : [''] }));
-   }
-   if (buckets.leadership.length) {
-     const items = buckets.leadership.map((l) => l.replace(/^[•\-*▪●◦]\s*/, '').trim()).filter(Boolean);
-     if (items.length) state.leadership = items;
-   }
-   if (buckets.certifications.length) {
-     const items = buckets.certifications
-       .map((line) => { const { left, date } = extractDateAndTitle(line); return { nameAndIssuer: left, date }; })
-       .filter((c) => c.nameAndIssuer || c.date);
-     if (items.length) state.certifications = items;
-   }
-   if (buckets.interests.length)
-     state.interests = buckets.interests.map((l) => l.replace(/^[•\-*▪●◦]\s*/, '').trim()).join(', ');
- 
-   return state;
- }
- 
- /* ============================================================================
-    4. ON-DEMAND CDN LIBRARIES (import parsers + exporters — no npm installs)
-    ============================================================================ */
- 
- const CDN = {
-   html2pdf: 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js',
-   docx: 'https://unpkg.com/docx@8.5.0/build/index.umd.js',
-   fileSaver: 'https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js',
-   pdfjs: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-   pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
-   mammoth: 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js',
- };
- 
- const scriptCache = {};
- function loadScript(src) {
-   if (!scriptCache[src]) {
-     scriptCache[src] = new Promise((resolve, reject) => {
-       const s = document.createElement('script');
-       s.src = src;
-       s.onload = resolve;
-       s.onerror = () => reject(new Error('A helper library could not be loaded. Check your connection and try again.'));
-       document.head.appendChild(s);
-     });
-   }
-   return scriptCache[src];
- }
- 
- async function extractTextFromPDF(file) {
-   await loadScript(CDN.pdfjs);
-   const pdfjsLib = window.pdfjsLib;
-   pdfjsLib.GlobalWorkerOptions.workerSrc = CDN.pdfWorker;
-   const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
-   const fullLines = [];
-   for (let p = 1; p <= pdf.numPages; p++) {
-     const page = await pdf.getPage(p);
-     const { items } = await page.getTextContent();
-     const rows = [];
-     items.forEach((item) => {
-       const str = (item.str || '').trim();
-       if (!str) return;
-       const x = item.transform ? item.transform[4] : 0;
-       const y = item.transform ? Math.round(item.transform[5] / 4) * 4 : 0;
-       let row = rows.find((r) => Math.abs(r.y - y) <= 4);
-       if (!row) { row = { y, parts: [] }; rows.push(row); }
-       row.parts.push({ x, str });
-     });
-     rows.sort((a, b) => b.y - a.y);
-     rows.forEach((row) => {
-       row.parts.sort((a, b) => a.x - b.x);
-       let line = '';
-       row.parts.forEach((part, i) => {
-         if (i > 0) {
-           const prev = row.parts[i - 1];
-           line += part.x - (prev.x + prev.str.length * 4.5) > 45 ? '   ' : ' ';
-         }
-         line += part.str;
-       });
-       if (line.trim()) fullLines.push(line.trim());
-     });
-   }
-   return fullLines.join('\n');
- }
- 
- async function extractTextFromDOCX(file) {
-   await loadScript(CDN.mammoth);
-   const result = await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
-   return result.value || '';
- }
- 
- const safeFileName = (state, ext) => {
-   const clean = (state.header.fullName || 'Resume').trim().replace(/[^a-zA-Z0-9_\-\s]/g, '').replace(/\s+/g, '_');
-   return `${clean || 'Resume'}_CV.${ext}`;
- };
- 
- async function exportPDF(element, state) {
-   await loadScript(CDN.html2pdf);
-   await window.html2pdf()
-     .set({
-       margin: 0,
-       filename: safeFileName(state, 'pdf'),
-       image: { type: 'jpeg', quality: 0.98 },
-       html2canvas: { scale: 2, useCORS: true, letterRendering: true },
-       jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-     })
-     .from(element)
-     .save();
- }
- 
- async function exportDOCX(state) {
-   await Promise.all([loadScript(CDN.docx), loadScript(CDN.fileSaver)]);
-   const { Document, Packer, Paragraph, TextRun, BorderStyle, TabStopType, AlignmentType } = window.docx;
-   const { header, objective, skills, education, experience, projects, leadership, certifications, interests } = state;
-   const children = [];
-   const run = (text, opts = {}) => new TextRun({ text, size: 21, font: 'Calibri', ...opts });
-   const heading = (title) => new Paragraph({
-     spacing: { before: 160, after: 60 },
-     border: { bottom: { color: '1E293B', space: 2, style: BorderStyle.SINGLE, size: 8 } },
-     children: [run(title, { bold: true, size: 22, color: '0F172A' })],
-   });
-   const splitRow = (leftRuns, rightText, boldRight = false) => new Paragraph({
-     spacing: { before: 30, after: 30 },
-     tabStops: [{ type: TabStopType.RIGHT, position: 10400 }],
-     children: [...leftRuns, run(`\t${rightText || ''}`, { bold: boldRight })],
-   });
-   const bullet = (text) => new Paragraph({ bullet: { level: 0 }, spacing: { after: 20 }, children: [run(text)] });
- 
-   children.push(new Paragraph({
-     spacing: { after: 30 },
-     children: [run((header.fullName.trim() || 'FIRSTNAME LASTNAME').toUpperCase(), { bold: true, size: 36, color: '0F172A' })],
-   }));
-   const subtitle = [header.headline.trim(), header.specializations.trim()].filter(Boolean);
-   if (subtitle.length)
-     children.push(new Paragraph({ spacing: { after: 20 }, children: [run(subtitle.join('  |  '), { bold: true, color: '1E293B' })] }));
-   const contact = [header.location.trim(), header.phone.trim(), header.email.trim(), header.linkedin.trim()].filter(Boolean);
-   if (contact.length)
-     children.push(new Paragraph({ spacing: { after: 60 }, children: [run(contact.join('  |  '), { size: 19, color: '334155' })] }));
- 
-   if (objective.trim()) {
-     children.push(heading('CAREER OBJECTIVE'));
-     children.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { after: 60 }, children: [run(objective.trim())] }));
-   }
-   if (skills.functional.trim() || skills.tools.trim() || skills.languages.trim()) {
-     children.push(heading('KEY SKILLS'));
-     [['Functional', skills.functional], ['Tools', skills.tools], ['Languages', skills.languages]].forEach(([label, val]) => {
-       if (val.trim())
-         children.push(new Paragraph({ spacing: { after: 25 }, children: [run(`${label}: `, { bold: true }), run(val.trim())] }));
-     });
-   }
-   const validEdu = education.filter((e) => e.degreeAndInst.trim() || e.score.trim() || e.year.trim());
-   if (validEdu.length) {
-     children.push(heading('EDUCATION'));
-     validEdu.forEach((e) =>
-       children.push(splitRow([run([e.degreeAndInst.trim(), e.score.trim()].filter(Boolean).join('  |  '))], e.year.trim(), true)));
-   }
-   const validExp = experience.items.filter((e) => e.roleAndCompany.trim() || e.bullets.some((b) => b.trim()));
-   if (experience.totalExperience.trim() || validExp.length) {
-     children.push(heading('INTERNSHIPS & WORK EXPERIENCE'));
-     if (experience.totalExperience.trim())
-       children.push(new Paragraph({ spacing: { after: 40 }, children: [run(`Total work experience: ${experience.totalExperience.trim()}`, { bold: true })] }));
-     validExp.forEach((exp) => {
-       children.push(splitRow([run(exp.roleAndCompany.trim(), { bold: true })], exp.duration.trim(), true));
-       exp.bullets.filter((b) => b.trim()).forEach((b) => children.push(bullet(b.trim())));
-     });
-   }
-   const validProjects = projects.filter((p) => p.title.trim() || p.bullets.some((b) => b.trim()));
-   if (validProjects.length) {
-     children.push(heading('PROJECTS'));
-     validProjects.forEach((p) => {
-       children.push(splitRow([run(p.title.trim(), { bold: true })], p.duration.trim(), true));
-       p.bullets.filter((b) => b.trim()).forEach((b) => children.push(bullet(b.trim())));
-     });
-   }
-   const validLeadership = leadership.filter((l) => l.trim());
-   if (validLeadership.length) {
-     children.push(heading('LEADERSHIP & ACHIEVEMENTS'));
-     validLeadership.forEach((l) => children.push(bullet(l.trim())));
-   }
-   const validCerts = certifications.filter((c) => c.nameAndIssuer.trim() || c.date.trim());
-   if (validCerts.length) {
-     children.push(heading('CERTIFICATIONS'));
-     validCerts.forEach((c) => children.push(splitRow([run(c.nameAndIssuer.trim())], c.date.trim())));
-   }
-   if (interests.trim()) {
-     children.push(heading('INTERESTS'));
-     children.push(new Paragraph({ spacing: { after: 30 }, children: [run(interests.trim())] }));
-   }
- 
-   const doc = new Document({
-     sections: [{ properties: { page: { margin: { top: 680, bottom: 680, left: 780, right: 780 } } }, children }],
-   });
-   window.saveAs(await Packer.toBlob(doc), safeFileName(state, 'docx'));
- }
- 
- /* ============================================================================
-    5. SMALL UI BUILDING BLOCKS
-    ============================================================================ */
- 
- function MissingTag({ show, text = 'Not found in uploaded resume — please fill in' }) {
-   if (!show) return null;
-   return (
-     <span className="ml-2 inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-100/90 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-       <AlertTriangle className="h-3 w-3" /> {text}
-     </span>
-   );
- }
- 
- const inputClass = (missing) =>
-   `prs-input w-full rounded-xl border px-4 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 ${
-     missing
-       ? 'border-amber-400 bg-amber-50/50 focus:border-amber-500'
-       : 'border-slate-300 bg-white focus:border-indigo-500'
-   }`;
- 
- function Field({ label, icon: Icon, value, onChange, placeholder, type = 'text', audit = false, className = '' }) {
-   const missing = audit && !String(value || '').trim();
-   return (
-     <div className={className}>
-       <label className="mb-1.5 flex flex-wrap items-center text-sm font-semibold text-slate-700">
-         {Icon && <Icon className="mr-1.5 h-4 w-4 text-indigo-500" />}
-         {label}
-         <MissingTag show={missing} />
-       </label>
-       <input type={type} value={value} placeholder={placeholder}
-         onChange={(e) => onChange(e.target.value)} className={inputClass(missing)} />
-     </div>
-   );
- }
- 
- function AddButton({ onClick, children }) {
-   return (
-     <button type="button" onClick={onClick}
-       className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 active:scale-[.98]">
-       <Plus className="h-3.5 w-3.5" /> {children}
-     </button>
-   );
- }
- 
- function RemoveButton({ onClick, label = 'Remove' }) {
-   return (
-     <button type="button" onClick={onClick}
-       className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-rose-500 transition hover:bg-rose-50 hover:text-rose-700">
-       <Trash2 className="h-3.5 w-3.5" /> {label}
-     </button>
-   );
- }
- 
- function AuditNotice({ show, children }) {
-   if (!show) return null;
-   return (
-     <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-semibold text-amber-900">
-       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-       <span>{children}</span>
-     </div>
-   );
- }
- 
- function BulletRows({ bullets, onChange, onAdd, onRemove, placeholder, label }) {
-   return (
-     <div className="space-y-2 pt-1">
-       <div className="flex items-center justify-between">
-         <label className="text-xs font-semibold text-slate-600">{label}</label>
-         <button type="button" onClick={onAdd}
-           className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 transition hover:text-indigo-800">
-           <Plus className="h-3.5 w-3.5" /> Add Bullet
-         </button>
-       </div>
-       {bullets.map((b, i) => (
-         <div key={i} className="flex items-center gap-2">
-           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
-           <input value={b} placeholder={placeholder} onChange={(e) => onChange(i, e.target.value)}
-             className="prs-input flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-indigo-500" />
-           {bullets.length > 1 && (
-             <button type="button" onClick={() => onRemove(i)} title="Remove bullet"
-               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
-               <X className="h-4 w-4" />
-             </button>
-           )}
-         </div>
-       ))}
-     </div>
-   );
- }
- 
- function ChipPreview({ value, tone = 'indigo' }) {
-   const chips = String(value || '').split(',').map((c) => c.trim()).filter(Boolean);
-   if (!chips.length) return null;
-   const tones = {
-     indigo: 'border-indigo-200 bg-indigo-50 text-indigo-700',
-     violet: 'border-violet-200 bg-violet-50 text-violet-700',
-     emerald: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-   };
-   return (
-     <div className="mt-2 flex flex-wrap gap-1.5">
-       {chips.map((c, i) => (
-         <span key={i} className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${tones[tone]}`}>{c}</span>
-       ))}
-     </div>
-   );
- }
- 
- function Modal({ children, wide = false }) {
-   return (
-     <div className="prs-fade fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-       <div className={`prs-pop w-full ${wide ? 'max-w-lg' : 'max-w-md'} rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl`}>
-         {children}
-       </div>
-     </div>
-   );
- }
- 
- /* ============================================================================
-    6. A4 RESUME SHEET (preview + PDF source — print-safe, Carlito/Calibri)
-    ============================================================================ */
- 
- const ResumeSheet = React.forwardRef(function ResumeSheet({ state }, ref) {
-   const { header, objective, skills, education, experience, projects, leadership, certifications, interests } = state;
-   const subtitle = [header.headline.trim(), header.specializations.trim()].filter(Boolean);
-   const contact = [header.location.trim(), header.phone.trim(), header.email.trim(), header.linkedin.trim()].filter(Boolean);
-   const validEdu = education.filter((e) => e.degreeAndInst.trim() || e.score.trim() || e.year.trim());
-   const validExp = experience.items.filter((e) => e.roleAndCompany.trim() || e.bullets.some((b) => b.trim()));
-   const validProjects = projects.filter((p) => p.title.trim() || p.bullets.some((b) => b.trim()));
-   const validLeadership = leadership.filter((l) => l.trim());
-   const validCerts = certifications.filter((c) => c.nameAndIssuer.trim() || c.date.trim());
-   const split = (left, right, bold = false) => (
-     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 2, fontWeight: bold ? 700 : 400 }}>
-       <span>{left}</span>
-       <span style={{ whiteSpace: 'nowrap', marginLeft: 12, fontWeight: 600 }}>{right}</span>
-     </div>
-   );
- 
-   return (
-     <div ref={ref} className="a4-sheet">
-       <div style={{ marginBottom: 8 }}>
-         <div style={{ fontSize: '20pt', fontWeight: 700, letterSpacing: '0.5px', color: '#0f172a', lineHeight: 1.15 }}>
-           {header.fullName.trim() || 'FIRSTNAME LASTNAME'}
-         </div>
-         {subtitle.length > 0 && (
-           <div style={{ fontSize: '10.5pt', fontWeight: 600, color: '#1e293b', marginTop: 2 }}>{subtitle.join('  |  ')}</div>
-         )}
-         {contact.length > 0 && (
-           <div style={{ fontSize: '9.5pt', color: '#334155', marginTop: 2 }}>{contact.join('  |  ')}</div>
-         )}
-       </div>
- 
-       {objective.trim() && (
-         <>
-           <div className="resume-section-header">CAREER OBJECTIVE</div>
-           <p style={{ margin: '0 0 4px', textAlign: 'justify' }}>{objective.trim()}</p>
-         </>
-       )}
- 
-       {(skills.functional.trim() || skills.tools.trim() || skills.languages.trim()) && (
-         <>
-           <div className="resume-section-header">KEY SKILLS</div>
-           <div style={{ marginBottom: 4 }}>
-             {skills.functional.trim() && <div><strong>Functional:</strong> {skills.functional.trim()}</div>}
-             {skills.tools.trim() && <div><strong>Tools:</strong> {skills.tools.trim()}</div>}
-             {skills.languages.trim() && <div><strong>Languages:</strong> {skills.languages.trim()}</div>}
-           </div>
-         </>
-       )}
- 
-       {validEdu.length > 0 && (
-         <>
-           <div className="resume-section-header">EDUCATION</div>
-           <div style={{ marginBottom: 4 }}>
-             {validEdu.map((e, i) => (
-               <React.Fragment key={i}>
-                 {split([e.degreeAndInst.trim(), e.score.trim()].filter(Boolean).join('  |  '), e.year.trim())}
-               </React.Fragment>
-             ))}
-           </div>
-         </>
-       )}
- 
-       {(experience.totalExperience.trim() || validExp.length > 0) && (
-         <>
-           <div className="resume-section-header">INTERNSHIPS &amp; WORK EXPERIENCE</div>
-           {experience.totalExperience.trim() && (
-             <div style={{ fontWeight: 700, marginBottom: 3 }}>Total work experience: {experience.totalExperience.trim()}</div>
-           )}
-           {validExp.map((exp, i) => (
-             <div key={i} style={{ marginBottom: 5 }}>
-               {split(exp.roleAndCompany.trim(), exp.duration.trim(), true)}
-               {exp.bullets.some((b) => b.trim()) && (
-                 <ul className="resume-bullet-list">
-                   {exp.bullets.filter((b) => b.trim()).map((b, j) => <li key={j}>{b.trim()}</li>)}
-                 </ul>
-               )}
-             </div>
-           ))}
-         </>
-       )}
- 
-       {validProjects.length > 0 && (
-         <>
-           <div className="resume-section-header">PROJECTS</div>
-           {validProjects.map((p, i) => (
-             <div key={i} style={{ marginBottom: 5 }}>
-               {split(p.title.trim(), p.duration.trim(), true)}
-               {p.bullets.some((b) => b.trim()) && (
-                 <ul className="resume-bullet-list">
-                   {p.bullets.filter((b) => b.trim()).map((b, j) => <li key={j}>{b.trim()}</li>)}
-                 </ul>
-               )}
-             </div>
-           ))}
-         </>
-       )}
- 
-       {validLeadership.length > 0 && (
-         <>
-           <div className="resume-section-header">LEADERSHIP &amp; ACHIEVEMENTS</div>
-           <ul className="resume-bullet-list">
-             {validLeadership.map((l, i) => <li key={i}>{l.trim()}</li>)}
-           </ul>
-         </>
-       )}
- 
-       {validCerts.length > 0 && (
-         <>
-           <div className="resume-section-header">CERTIFICATIONS</div>
-           <div style={{ marginBottom: 4 }}>
-             {validCerts.map((c, i) => (
-               <React.Fragment key={i}>{split(c.nameAndIssuer.trim(), c.date.trim())}</React.Fragment>
-             ))}
-           </div>
-         </>
-       )}
- 
-       {interests.trim() && (
-         <>
-           <div className="resume-section-header">INTERESTS</div>
-           <p style={{ margin: 0 }}>{interests.trim()}</p>
-         </>
-       )}
-     </div>
-   );
- });
- 
- /* ============================================================================
-    7. MAIN APP
-    ============================================================================ */
- 
- export default function App() {
-   const [resume, setResume] = useState(getEmptyState);
-   const [step, setStep] = useState(1);
-   const [view, setView] = useState('wizard'); // 'wizard' | 'preview'
-   const [importAudit, setImportAudit] = useState(false);
-   const [missingDismissed, setMissingDismissed] = useState(false);
-   const [dragOver, setDragOver] = useState(false);
-   const [parsing, setParsing] = useState(null); // status text while importing
-   const [showReset, setShowReset] = useState(false);
-   const [showIncomplete, setShowIncomplete] = useState(false);
-   const [downloading, setDownloading] = useState(null); // 'pdf' | 'docx'
-   const [toasts, setToasts] = useState([]);
-   const fileRef = useRef(null);
-   const sheetRef = useRef(null);
- 
-   /* Ephemeral session: refresh starts clean, navigation auto-saves */
-   useEffect(() => {
-     try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* storage unavailable */ }
-   }, []);
-   useEffect(() => {
-     try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...resume, currentStep: step })); } catch (e) { /* ignore */ }
-   }, [resume, step]);
- 
-   const missing = useMemo(() => auditResume(resume), [resume]);
-   const stepsWithMissing = useMemo(() => new Set(missing.map((m) => m.step)), [missing]);
-   const completeness = Math.round(((TOTAL_CHECKS - missing.length) / TOTAL_CHECKS) * 100);
-   const stepObj = STEPS[step - 1];
- 
-   const toast = (message, type = 'info') => {
-     const id = Date.now() + Math.random();
-     setToasts((t) => [...t, { id, message, type }]);
-     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3400);
-   };
- 
-   /* Immutable patch helper: patch(d => { d.header.fullName = v }) */
-   const patch = (fn) =>
-     setResume((prev) => {
-       const draft = JSON.parse(JSON.stringify(prev));
-       fn(draft);
-       return draft;
-     });
- 
-   const goToStep = (n) => {
-     if (n < 1 || n > STEPS.length) return;
-     setStep(n);
-     setView('wizard');
-     window.scrollTo({ top: 0, behavior: 'smooth' });
-   };
- 
-   /* ---- import ---- */
-   const processFile = async (file) => {
-     if (!file) return;
-     const lower = (file.name || '').toLowerCase();
-     const isPDF = lower.endsWith('.pdf') || file.type === 'application/pdf';
-     const isDOCX = lower.endsWith('.docx') ||
-       file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-     if (!isPDF && !isDOCX) {
-       toast('Please upload a valid .pdf or .docx resume file.', 'warning');
-       return;
-     }
-     try {
-       setParsing(isPDF ? 'Reading PDF pages and line layout…' : 'Reading DOCX paragraphs and tables…');
-       const rawText = isPDF ? await extractTextFromPDF(file) : await extractTextFromDOCX(file);
-       if (!rawText || rawText.trim().length < 20)
-         throw new Error('Could not extract readable text. If this is a scanned image PDF, please upload a text-based PDF or DOCX.');
-       setParsing('Mapping extracted details to template sections…');
-       const parsed = parseResumeRawText(rawText);
-       const missingAfter = auditResume(parsed);
-       setResume(parsed);
-       setImportAudit(true);
-       setMissingDismissed(false);
-       setView('wizard');
-       setStep(missingAfter.length ? missingAfter[0].step : 1);
-       window.scrollTo({ top: 0, behavior: 'smooth' });
-       toast(
-         missingAfter.length
-           ? `Resume imported! ${missingAfter.length} missing detail(s) highlighted for you.`
-           : 'Resume imported and all sections populated!',
-         missingAfter.length ? 'warning' : 'success'
-       );
-     } catch (err) {
-       console.error('Resume import error:', err);
-       toast(err.message || 'Failed to parse resume file.', 'warning');
-     } finally {
-       setParsing(null);
-     }
-   };
- 
-   /* ---- actions ---- */
-   const loadSample = () => {
-     setResume(getSampleState());
-     setImportAudit(false);
-     setMissingDismissed(false);
-     toast('Template sample data loaded into session!', 'success');
-   };
- 
-   const executeReset = () => {
-     setShowReset(false);
-     try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
-     setResume(getEmptyState());
-     setImportAudit(false);
-     setMissingDismissed(false);
-     setStep(1);
-     setView('wizard');
-     toast('All session data cleared.', 'warning');
-   };
- 
-   const attemptBuild = () => {
-     if (missing.length) setShowIncomplete(true);
-     else { setView('preview'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
-   };
-   const forcePreview = () => {
-     setShowIncomplete(false);
-     setView('preview');
-     window.scrollTo({ top: 0, behavior: 'smooth' });
-   };
-   const jumpToMissing = () => {
-     setShowIncomplete(false);
-     setImportAudit(true);
-     setMissingDismissed(false);
-     goToStep(missing.length ? missing[0].step : 1);
-   };
- 
-   const download = async (kind) => {
-     setDownloading(kind);
-     try {
-       if (kind === 'pdf') await exportPDF(sheetRef.current, resume);
-       else await exportDOCX(resume);
-       toast(`${kind.toUpperCase()} downloaded successfully!`, 'success');
-     } catch (err) {
-       console.error(`${kind} export error:`, err);
-       toast(kind === 'pdf' ? 'PDF export hit an error. Try Print → Save as PDF.' : 'Failed to generate DOCX file.', 'warning');
-     } finally {
-       setDownloading(null);
-     }
-   };
- 
-   /* ---- step forms ---- */
-   const h = resume.header;
-   const renderStep = () => {
-     switch (step) {
-       case 1:
-         return (
-           <div className="space-y-6">
-             <div
-               onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-               onDragLeave={() => setDragOver(false)}
-               onDrop={(e) => { e.preventDefault(); setDragOver(false); processFile(e.dataTransfer?.files?.[0]); }}
-               className={`flex flex-col items-center justify-between gap-4 rounded-2xl border-2 border-dashed p-5 transition sm:flex-row ${
-                 dragOver ? 'border-amber-500 bg-amber-50' : 'border-slate-300 bg-slate-50/80 hover:border-amber-400 hover:bg-amber-50/40'
-               }`}
-             >
-               <div className="flex items-center gap-3.5 text-center sm:text-left">
-                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-md shadow-amber-500/30">
-                   <FileUp className="h-5 w-5" />
-                 </div>
-                 <div>
-                   <h3 className="text-sm font-bold text-slate-900">Already have an old resume? Auto-fill from PDF or DOCX</h3>
-                   <p className="mt-0.5 text-xs text-slate-500">
-                     Drop your <strong>.pdf</strong> or <strong>.docx</strong> here — details are extracted in your browser and missing fields are flagged.
-                   </p>
-                 </div>
-               </div>
-               <button type="button" onClick={() => fileRef.current?.click()}
-                 className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-amber-500/30 transition hover:brightness-110 active:scale-[.98]">
-                 <Upload className="h-4 w-4" /> Upload PDF / DOCX
-               </button>
-             </div>
- 
-             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-               <Field className="md:col-span-2" label="Full Name *" icon={User} audit={importAudit}
-                 value={h.fullName} placeholder="e.g., FIRSTNAME LASTNAME"
-                 onChange={(v) => patch((d) => { d.header.fullName = v; })} />
-               <Field label="Degree / Primary Headline" icon={GraduationCap} audit={importAudit}
-                 value={h.headline} placeholder="e.g., MBA, Marketing"
-                 onChange={(v) => patch((d) => { d.header.headline = v; })} />
-               <Field label="Core Focus Areas (separated by · )" icon={Sparkles} audit={importAudit}
-                 value={h.specializations} placeholder="e.g., Brand Management · Market Research · Sales Strategy"
-                 onChange={(v) => patch((d) => { d.header.specializations = v; })} />
-               <Field label="City, State" icon={MapPin} audit={importAudit}
-                 value={h.location} placeholder="e.g., Mumbai, Maharashtra"
-                 onChange={(v) => patch((d) => { d.header.location = v; })} />
-               <Field label="Phone Number" icon={Phone} audit={importAudit}
-                 value={h.phone} placeholder="e.g., +91 98765 43210"
-                 onChange={(v) => patch((d) => { d.header.phone = v; })} />
-               <Field label="Email Address" icon={Mail} type="email" audit={importAudit}
-                 value={h.email} placeholder="e.g., firstname.lastname@email.com"
-                 onChange={(v) => patch((d) => { d.header.email = v; })} />
-               <Field label="LinkedIn Profile URL" icon={Link2} audit={importAudit}
-                 value={h.linkedin} placeholder="e.g., linkedin.com/in/yourname"
-                 onChange={(v) => patch((d) => { d.header.linkedin = v; })} />
-             </div>
-           </div>
-         );
- 
-       case 2: {
-         const words = resume.objective.trim() ? resume.objective.trim().split(/\s+/).length : 0;
-         const missingObj = importAudit && !resume.objective.trim();
-         return (
-           <div>
-             <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-               <label className="flex items-center text-sm font-semibold text-slate-700">
-                 <Target className="mr-1.5 h-4 w-4 text-indigo-500" />
-                 Career Objective Statement <MissingTag show={missingObj} />
-               </label>
-               <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${words > 45 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500'}`}>
-                 {words} words · keep it to 2–3 lines
-               </span>
-             </div>
-             <textarea rows={4} value={resume.objective}
-               placeholder="e.g., To secure a Brand Management Trainee role in the FMCG sector, leveraging my market research and consumer insight skills to drive brand growth and market share."
-               onChange={(e) => patch((d) => { d.objective = e.target.value; })}
-               className={`${inputClass(missingObj)} leading-relaxed`} />
-             <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
-               <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
-               Tip: mention your target role, industry sector, and top 2 functional strengths.
-             </p>
-           </div>
-         );
-       }
- 
-       case 3: {
-         const s = resume.skills;
-         return (
-           <div className="space-y-5">
-             <div>
-               <Field label="Functional Skills" icon={Sparkles} audit={importAudit} value={s.functional}
-                 placeholder="e.g., Brand management, market research, consumer insights, sales and distribution"
-                 onChange={(v) => patch((d) => { d.skills.functional = v; })} />
-               <ChipPreview value={s.functional} tone="indigo" />
-             </div>
-             <div>
-               <Field label="Tools & Software" icon={Wrench} audit={importAudit} value={s.tools}
-                 placeholder="e.g., Advanced Excel, Power BI, SPSS, Google Analytics, Canva"
-                 onChange={(v) => patch((d) => { d.skills.tools = v; })} />
-               <ChipPreview value={s.tools} tone="violet" />
-             </div>
-             <div>
-               <Field label="Languages Known" icon={Languages} audit={importAudit} value={s.languages}
-                 placeholder="e.g., English, Hindi, Marathi"
-                 onChange={(v) => patch((d) => { d.skills.languages = v; })} />
-               <ChipPreview value={s.languages} tone="emerald" />
-             </div>
-           </div>
-         );
-       }
- 
-       case 4:
-         return (
-           <div className="space-y-4">
-             <AuditNotice show={importAudit && !resume.education.some((e) => e.degreeAndInst.trim() || e.score.trim() || e.year.trim())}>
-               No Education entries were detected in your uploaded resume — please add your qualifications below.
-             </AuditNotice>
-             <div className="flex flex-wrap items-center justify-between gap-3">
-               <p className="text-sm text-slate-600">Add degrees and schooling in reverse chronological order (MBA → Graduation → HSC → SSC).</p>
-               <AddButton onClick={() => patch((d) => d.education.push({ degreeAndInst: '', score: '', year: '' }))}>Add Qualification</AddButton>
-             </div>
-             {resume.education.map((edu, i) => (
-               <div key={i} className="prs-card space-y-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
-                 <div className="flex items-center justify-between">
-                   <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-                     <GraduationCap className="h-4 w-4 text-indigo-500" /> Qualification #{i + 1}
-                   </span>
-                   {resume.education.length > 1 && (
-                     <RemoveButton onClick={() => patch((d) => d.education.splice(i, 1))} />
-                   )}
-                 </div>
-                 <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                   <div className="md:col-span-6">
-                     <label className="mb-1 block text-xs font-semibold text-slate-600">
-                       Degree, Institution &amp; Board/University <MissingTag show={importAudit && !edu.degreeAndInst.trim()} text="Missing" />
-                     </label>
-                     <input value={edu.degreeAndInst} placeholder="e.g., MBA, Marketing, ABC Institute of Management, University of Mumbai"
-                       onChange={(e) => patch((d) => { d.education[i].degreeAndInst = e.target.value; })}
-                       className={inputClass(importAudit && !edu.degreeAndInst.trim())} />
-                   </div>
-                   <div className="md:col-span-3">
-                     <label className="mb-1 block text-xs font-semibold text-slate-600">
-                       CGPA / Percentage <MissingTag show={importAudit && !edu.score.trim()} text="Missing" />
-                     </label>
-                     <input value={edu.score} placeholder="e.g., CGPA 8.2 or 88%"
-                       onChange={(e) => patch((d) => { d.education[i].score = e.target.value; })}
-                       className={inputClass(importAudit && !edu.score.trim())} />
-                   </div>
-                   <div className="md:col-span-3">
-                     <label className="mb-1 block text-xs font-semibold text-slate-600">
-                       Year / Duration <MissingTag show={importAudit && !edu.year.trim()} text="Missing" />
-                     </label>
-                     <input value={edu.year} placeholder="e.g., 2025 – 2027"
-                       onChange={(e) => patch((d) => { d.education[i].year = e.target.value; })}
-                       className={inputClass(importAudit && !edu.year.trim())} />
-                   </div>
-                 </div>
-               </div>
-             ))}
-           </div>
-         );
- 
-       case 5:
-         return (
-           <div className="space-y-5">
-             <AuditNotice show={importAudit && !resume.experience.items.some((e) => e.roleAndCompany.trim() || e.bullets.some((b) => b.trim()))}>
-               No Internships or Work Experience entries were found in your uploaded resume — please add them below if applicable.
-             </AuditNotice>
-             <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4">
-               <label className="mb-1 flex items-center text-sm font-semibold text-slate-800">
-                 <Briefcase className="mr-1.5 h-4 w-4 text-indigo-500" /> Total Work Experience Summary (Optional)
-               </label>
-               <input value={resume.experience.totalExperience} placeholder="e.g., 24 months (leave blank if fresher)"
-                 onChange={(e) => patch((d) => { d.experience.totalExperience = e.target.value; })}
-                 className="prs-input w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm placeholder:text-slate-400 focus:border-indigo-500 sm:w-80" />
-             </div>
-             <div className="flex flex-wrap items-center justify-between gap-3">
-               <span className="text-sm font-semibold text-slate-700">Internships &amp; Full-Time Roles</span>
-               <AddButton onClick={() => patch((d) => d.experience.items.push({ roleAndCompany: '', duration: '', bullets: [''] }))}>Add Role</AddButton>
-             </div>
-             {resume.experience.items.map((exp, i) => (
-               <div key={i} className="prs-card space-y-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
-                 <div className="flex items-center justify-between">
-                   <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-                     <Briefcase className="h-4 w-4 text-indigo-500" /> Role #{i + 1}
-                   </span>
-                   {resume.experience.items.length > 1 && (
-                     <RemoveButton label="Remove Role" onClick={() => patch((d) => d.experience.items.splice(i, 1))} />
-                   )}
-                 </div>
-                 <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                   <div className="md:col-span-8">
-                     <label className="mb-1 block text-xs font-semibold text-slate-600">
-                       Role Title, Company &amp; City <MissingTag show={importAudit && !exp.roleAndCompany.trim()} text="Missing" />
-                     </label>
-                     <input value={exp.roleAndCompany} placeholder="e.g., Summer Intern, Marketing, ABC Consumer Products Ltd, Mumbai"
-                       onChange={(e) => patch((d) => { d.experience.items[i].roleAndCompany = e.target.value; })}
-                       className={inputClass(importAudit && !exp.roleAndCompany.trim())} />
-                   </div>
-                   <div className="md:col-span-4">
-                     <label className="mb-1 block text-xs font-semibold text-slate-600">
-                       Duration <MissingTag show={importAudit && !exp.duration.trim()} text="Missing" />
-                     </label>
-                     <input value={exp.duration} placeholder="e.g., Apr 2026 – Jun 2026"
-                       onChange={(e) => patch((d) => { d.experience.items[i].duration = e.target.value; })}
-                       className={inputClass(importAudit && !exp.duration.trim())} />
-                   </div>
-                 </div>
-                 <BulletRows bullets={exp.bullets} label="Key Responsibilities & Quantified Impact Bullets"
-                   placeholder="e.g., Analysed 12 months of sales data across 40 distributors…"
-                   onChange={(j, v) => patch((d) => { d.experience.items[i].bullets[j] = v; })}
-                   onAdd={() => patch((d) => d.experience.items[i].bullets.push(''))}
-                   onRemove={(j) => patch((d) => d.experience.items[i].bullets.splice(j, 1))} />
-               </div>
-             ))}
-           </div>
-         );
- 
-       case 6:
-         return (
-           <div className="space-y-4">
-             <AuditNotice show={importAudit && !resume.projects.some((p) => p.title.trim() || p.bullets.some((b) => b.trim()))}>
-               No Projects were detected in your uploaded resume — please add your academic or live projects below.
-             </AuditNotice>
-             <div className="flex flex-wrap items-center justify-between gap-3">
-               <p className="text-sm text-slate-600">Add live corporate projects, capstone studies, or research initiatives.</p>
-               <AddButton onClick={() => patch((d) => d.projects.push({ title: '', duration: '', bullets: [''] }))}>Add Project</AddButton>
-             </div>
-             {resume.projects.map((proj, i) => (
-               <div key={i} className="prs-card space-y-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
-                 <div className="flex items-center justify-between">
-                   <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
-                     <FolderKanban className="h-4 w-4 text-indigo-500" /> Project #{i + 1}
-                   </span>
-                   {resume.projects.length > 1 && <RemoveButton onClick={() => patch((d) => d.projects.splice(i, 1))} />}
-                 </div>
-                 <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                   <div className="md:col-span-8">
-                     <label className="mb-1 block text-xs font-semibold text-slate-600">
-                       Project Title <MissingTag show={importAudit && !proj.title.trim()} text="Missing" />
-                     </label>
-                     <input value={proj.title} placeholder="e.g., Live Project: Go-to-market plan for a new snack brand"
-                       onChange={(e) => patch((d) => { d.projects[i].title = e.target.value; })}
-                       className={inputClass(importAudit && !proj.title.trim())} />
-                   </div>
-                   <div className="md:col-span-4">
-                     <label className="mb-1 block text-xs font-semibold text-slate-600">Duration</label>
-                     <input value={proj.duration} placeholder="e.g., Sep 2026 – Nov 2026"
-                       onChange={(e) => patch((d) => { d.projects[i].duration = e.target.value; })}
-                       className={inputClass(false)} />
-                   </div>
-                 </div>
-                 <BulletRows bullets={proj.bullets} label="Project Outcome / Methodology Bullets"
-                   placeholder="e.g., Built the launch plan from 200 consumer responses and a map of 6 competitors"
-                   onChange={(j, v) => patch((d) => { d.projects[i].bullets[j] = v; })}
-                   onAdd={() => patch((d) => d.projects[i].bullets.push(''))}
-                   onRemove={(j) => patch((d) => d.projects[i].bullets.splice(j, 1))} />
-               </div>
-             ))}
-           </div>
-         );
- 
-       case 7:
-         return (
-           <div className="space-y-4">
-             <AuditNotice show={importAudit && !resume.leadership.some((l) => l.trim())}>
-               No Leadership roles or Achievements were found in your uploaded resume — please add your highlights below.
-             </AuditNotice>
-             <div className="flex flex-wrap items-center justify-between gap-3">
-               <p className="text-sm text-slate-600">Add positions of responsibility, case competition wins, and club leadership highlights.</p>
-               <AddButton onClick={() => patch((d) => d.leadership.push(''))}>Add Highlight</AddButton>
-             </div>
-             <div className="space-y-2.5">
-               {resume.leadership.map((item, i) => (
-                 <div key={i} className="flex items-center gap-2.5">
-                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-600">
-                     <Trophy className="h-3.5 w-3.5" />
-                   </span>
-                   <input value={item} placeholder="e.g., Marketing Club Member: organised 3 industry talks with 200+ attendees"
-                     onChange={(e) => patch((d) => { d.leadership[i] = e.target.value; })}
-                     className={`${inputClass(importAudit && !item.trim())} flex-1`} />
-                   {resume.leadership.length > 1 && (
-                     <button type="button" onClick={() => patch((d) => d.leadership.splice(i, 1))}
-                       className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
-                       <X className="h-4 w-4" />
-                     </button>
-                   )}
-                 </div>
-               ))}
-             </div>
-           </div>
-         );
- 
-       case 8: {
-         const hasCert = resume.certifications.some((c) => c.nameAndIssuer.trim() || c.date.trim());
-         return (
-           <div className="space-y-6">
-             <div className="space-y-3">
-               <div className="flex flex-wrap items-center justify-between gap-2">
-                 <label className="flex items-center text-sm font-bold text-slate-800">
-                   <Award className="mr-1.5 h-4 w-4 text-indigo-500" />
-                   Certifications <MissingTag show={importAudit && !hasCert} />
-                 </label>
-                 <AddButton onClick={() => patch((d) => d.certifications.push({ nameAndIssuer: '', date: '' }))}>Add Certification</AddButton>
-               </div>
-               {resume.certifications.map((cert, i) => (
-                 <div key={i} className="grid grid-cols-1 items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/80 p-3 sm:grid-cols-12">
-                   <div className="sm:col-span-8">
-                     <input value={cert.nameAndIssuer} placeholder="e.g., Google Analytics Certification, Google"
-                       onChange={(e) => patch((d) => { d.certifications[i].nameAndIssuer = e.target.value; })}
-                       className={inputClass(importAudit && !cert.nameAndIssuer.trim())} />
-                   </div>
-                   <div className="sm:col-span-3">
-                     <input value={cert.date} placeholder="e.g., Jan 2026"
-                       onChange={(e) => patch((d) => { d.certifications[i].date = e.target.value; })}
-                       className={inputClass(false)} />
-                   </div>
-                   <div className="text-right sm:col-span-1">
-                     {resume.certifications.length > 1 && (
-                       <button type="button" onClick={() => patch((d) => d.certifications.splice(i, 1))}
-                         className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
-                         <X className="h-4 w-4" />
-                       </button>
-                     )}
-                   </div>
-                 </div>
-               ))}
-             </div>
-             <div className="border-t border-slate-200 pt-5">
-               <Field label="Interests & Hobbies" icon={Sparkles} audit={importAudit} value={resume.interests}
-                 placeholder="e.g., Trekking, reading business biographies, chess"
-                 onChange={(v) => patch((d) => { d.interests = v; })} />
-               <ChipPreview value={resume.interests} tone="emerald" />
-             </div>
-           </div>
-         );
-       }
- 
-       default:
-         return null;
-     }
-   };
- 
-   const ring = 2 * Math.PI * 26;
- 
-   return (
-     <div className="prs-root min-h-screen font-sans text-slate-800">
-       <style>{INTERNAL_CSS}</style>
- 
-       {/* ---------- Header ---------- */}
-       <header className="no-print sticky top-0 z-30 border-b border-white/10 bg-slate-950/90 text-white shadow-lg shadow-slate-950/20 backdrop-blur-md">
-         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-           <div className="flex items-center gap-3">
-             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 shadow-lg shadow-indigo-500/40">
-               <FileText className="h-5 w-5" />
-             </div>
-             <div>
-               <h1 className="text-base font-bold leading-tight tracking-tight sm:text-lg">
-                 ProResume <span className="prs-gradient-text">Studio</span>
-               </h1>
-               <p className="text-xs text-slate-400">Executive &amp; MBA Single-Page Resume Builder</p>
-             </div>
-           </div>
-           <div className="flex items-center gap-2 sm:gap-2.5">
-             <span className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 lg:inline-flex">
-               <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
-               Session Storage Active
-             </span>
-             <button type="button" onClick={() => fileRef.current?.click()}
-               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-2 text-xs font-semibold text-white shadow-md shadow-amber-500/30 transition hover:brightness-110 active:scale-[.98] sm:text-sm">
-               <Upload className="h-4 w-4" /> <span className="hidden sm:inline">Import Resume</span><span className="sm:hidden">Import</span>
-             </button>
-             <button type="button" onClick={loadSample}
-               className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-indigo-200 transition hover:bg-white/10 active:scale-[.98] sm:text-sm">
-               <Wand2 className="h-4 w-4" /> Load Sample
-             </button>
-             <button type="button" onClick={() => setShowReset(true)}
-               className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 active:scale-[.98] sm:text-sm">
-               <Trash2 className="h-4 w-4" /> <span className="hidden sm:inline">Clear Data</span><span className="sm:hidden">Clear</span>
-             </button>
-           </div>
-         </div>
-       </header>
- 
-       <input ref={fileRef} type="file" className="hidden"
-         accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-         onChange={(e) => { processFile(e.target.files?.[0]); e.target.value = ''; }} />
- 
-       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-         {view === 'wizard' ? (
-           <div className="space-y-5">
-             {/* ---------- Hero / progress ---------- */}
-             <section className="prs-hero no-print relative overflow-hidden rounded-3xl text-white shadow-xl shadow-indigo-950/20">
-               <div className="relative flex flex-col gap-5 p-5 sm:p-7 md:flex-row md:items-center md:justify-between">
-                 <div className="max-w-xl">
-                   <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-indigo-100">
-                     <Sparkles className="h-3.5 w-3.5" /> Step {step} of {STEPS.length} · {stepObj.short}
-                   </span>
-                   <h2 className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">{stepObj.title}</h2>
-                   <p className="mt-1 text-sm text-indigo-200">{stepObj.hint}. Data auto-saves for this session — a refresh starts clean.</p>
-                   <div className="mt-4 h-2 w-full max-w-md overflow-hidden rounded-full bg-white/15">
-                     <div className="h-full rounded-full bg-gradient-to-r from-emerald-300 via-teal-300 to-indigo-300 transition-all duration-500"
-                       style={{ width: `${Math.round((step / STEPS.length) * 100)}%` }} />
-                   </div>
-                 </div>
-                 <div className="flex items-center gap-4">
-                   <div className="relative h-[72px] w-[72px] shrink-0">
-                     <svg viewBox="0 0 64 64" className="h-full w-full -rotate-90">
-                       <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(255,255,255,.15)" strokeWidth="7" />
-                       <circle cx="32" cy="32" r="26" fill="none" stroke="url(#prsRing)" strokeWidth="7" strokeLinecap="round"
-                         strokeDasharray={ring} strokeDashoffset={ring - (ring * completeness) / 100}
-                         style={{ transition: 'stroke-dashoffset .6s ease' }} />
-                       <defs>
-                         <linearGradient id="prsRing" x1="0" y1="0" x2="1" y2="1">
-                           <stop offset="0%" stopColor="#6ee7b7" /><stop offset="100%" stopColor="#818cf8" />
-                         </linearGradient>
-                       </defs>
-                     </svg>
-                     <div className="absolute inset-0 flex items-center justify-center text-sm font-bold">{completeness}%</div>
-                   </div>
-                   <div className="text-sm">
-                     <p className="font-semibold">Profile completeness</p>
-                     <p className="text-indigo-200">
-                       {missing.length === 0 ? 'Every section is filled — ready to build!' : `${missing.length} detail${missing.length > 1 ? 's' : ''} still missing`}
-                     </p>
-                     <p className="mt-1 inline-flex items-center gap-1 text-xs text-indigo-300">
-                       <ShieldCheck className="h-3.5 w-3.5" /> Everything stays in your browser
-                     </p>
-                   </div>
-                 </div>
-               </div>
-             </section>
- 
-             {/* ---------- Missing details panel ---------- */}
-             {importAudit && !missingDismissed && missing.length > 0 && (
-               <section className="prs-pop rounded-3xl border border-amber-300 bg-gradient-to-br from-amber-50 to-orange-50 p-4 shadow-sm sm:p-5">
-                 <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                   <div className="flex items-start gap-3">
-                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-md shadow-amber-500/30">
-                       <AlertTriangle className="h-5 w-5" />
-                     </div>
-                     <div>
-                       <div className="flex flex-wrap items-center gap-2">
-                         <h3 className="text-sm font-bold text-amber-950 sm:text-base">Missing Details Detected in Imported Resume</h3>
-                         <span className="rounded-full bg-amber-200/80 px-2.5 py-0.5 text-xs font-bold text-amber-900">
-                           {missing.length} field{missing.length > 1 ? 's' : ''} missing
-                         </span>
-                       </div>
-                       <p className="mt-1 text-xs text-amber-800 sm:text-sm">Click any missing item to jump straight to that step and fill it in:</p>
-                     </div>
-                   </div>
-                   <button type="button" onClick={() => setMissingDismissed(true)}
-                     className="self-end rounded-lg px-2.5 py-1 text-xs font-medium text-amber-800 transition hover:bg-amber-100 sm:self-start">
-                     Dismiss
-                   </button>
-                 </div>
-                 <div className="mt-3.5 flex flex-wrap gap-2">
-                   {missing.map((m, i) => (
-                     <button key={i} type="button" onClick={() => goToStep(m.step)}
-                       className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-sm transition hover:bg-amber-100 active:scale-[.98]">
-                       <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
-                       Step {m.step}: {m.label}
-                       <ArrowRight className="h-3 w-3 text-amber-600" />
-                     </button>
-                   ))}
-                 </div>
-               </section>
-             )}
- 
-             {/* ---------- Step rail + form ---------- */}
-             <div className="grid grid-cols-1 gap-5 lg:grid-cols-[260px_1fr]">
-               <nav className="no-print lg:sticky lg:top-24 lg:self-start">
-                 {/* Mobile / tablet pills */}
-                 <div className="prs-scroll flex gap-2 overflow-x-auto pb-1 lg:hidden">
-                   {STEPS.map((s) => {
-                     const Icon = s.icon;
-                     const active = s.id === step;
-                     const warn = importAudit && stepsWithMissing.has(s.id);
-                     return (
-                       <button key={s.id} type="button" onClick={() => goToStep(s.id)}
-                         className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition active:scale-[.98] ${
-                           active
-                             ? 'border-indigo-600 bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-                             : warn
-                               ? 'border-amber-300 bg-amber-50 text-amber-900'
-                               : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                         }`}>
-                         <Icon className="h-3.5 w-3.5" /> {s.id}. {s.short}
-                         {warn && <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-amber-300' : 'bg-amber-600'}`} />}
-                       </button>
-                     );
-                   })}
-                 </div>
- 
-                 {/* Desktop rail */}
-                 <ol className="hidden space-y-1 rounded-3xl border border-slate-200/80 bg-white/90 p-3 shadow-sm backdrop-blur lg:block">
-                   {STEPS.map((s) => {
-                     const Icon = s.icon;
-                     const active = s.id === step;
-                     const warn = importAudit && stepsWithMissing.has(s.id);
-                     const done = s.id < step && !warn;
-                     return (
-                       <li key={s.id}>
-                         <button type="button" onClick={() => goToStep(s.id)}
-                           className={`group flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition active:scale-[.99] ${
-                             active ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/30' : 'hover:bg-slate-50'
-                           }`}>
-                           <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${
-                             active ? 'bg-white/20 text-white' : done ? 'bg-emerald-100 text-emerald-600' : warn ? 'bg-amber-100 text-amber-600' : 'bg-slate-100 text-slate-500 group-hover:bg-indigo-50 group-hover:text-indigo-600'
-                           }`}>
-                             {done ? <Check className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
-                           </span>
-                           <span className="min-w-0 flex-1">
-                             <span className={`block truncate text-sm font-semibold ${active ? 'text-white' : 'text-slate-800'}`}>
-                               {s.id}. {s.short}
-                             </span>
-                             <span className={`block truncate text-[11px] ${active ? 'text-indigo-200' : 'text-slate-400'}`}>{s.hint}</span>
-                           </span>
-                           {warn && <AlertTriangle className={`h-4 w-4 shrink-0 ${active ? 'text-amber-300' : 'text-amber-500'}`} />}
-                         </button>
-                       </li>
-                     );
-                   })}
-                   <li className="px-3 pb-1 pt-3 text-[11px] leading-relaxed text-slate-400">
-                     <ShieldCheck className="mr-1 inline h-3.5 w-3.5 text-emerald-500" />
-                     Private by design — parsing and exports happen entirely on this device.
-                   </li>
-                 </ol>
-               </nav>
- 
-               <section key={step} className="prs-step rounded-3xl border border-slate-200/80 bg-white/95 p-5 shadow-sm backdrop-blur sm:p-8">
-                 <form onSubmit={(e) => { e.preventDefault(); if (step < STEPS.length) goToStep(step + 1); }}>
-                   {renderStep()}
-                   <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-6">
-                     <button type="button" disabled={step === 1} onClick={() => goToStep(step - 1)}
-                       className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 active:scale-[.98] disabled:pointer-events-none disabled:opacity-40">
-                       <ArrowLeft className="h-4 w-4" /> Previous
-                     </button>
-                     <div className="ml-auto flex flex-wrap items-center gap-2.5">
-                       {step < STEPS.length && (
-                         <button type="button" onClick={attemptBuild}
-                           className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-800 transition hover:bg-indigo-100 active:scale-[.98]">
-                           <Eye className="h-4 w-4" /> Preview Anytime
-                         </button>
-                       )}
-                       {step < STEPS.length ? (
-                         <button type="submit"
-                           className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-indigo-900 active:scale-[.98]">
-                           Save &amp; Next <ArrowRight className="h-4 w-4" />
-                         </button>
-                       ) : (
-                         <button type="button" onClick={attemptBuild}
-                           className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-500/30 transition hover:brightness-110 active:scale-[.98]">
-                           <Sparkles className="h-4 w-4" /> Build Resume
-                         </button>
-                       )}
-                     </div>
-                   </div>
-                 </form>
-               </section>
-             </div>
-           </div>
-         ) : (
-           /* ---------- Preview ---------- */
-           <div className="prs-step space-y-5">
-             <div className="no-print flex flex-col items-stretch justify-between gap-4 rounded-3xl border border-slate-200 bg-white/95 p-4 shadow-sm backdrop-blur sm:p-5 md:flex-row md:items-center">
-               <div className="flex items-center gap-3">
-                 <button type="button" onClick={() => setView('wizard')}
-                   className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 active:scale-[.98]">
-                   <ArrowLeft className="h-4 w-4" /> Edit Details
-                 </button>
-                 <div>
-                   <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 sm:text-lg">
-                     <CheckCircle2 className="h-5 w-5 text-emerald-500" /> Your Resume is Ready
-                   </h2>
-                   <p className="text-xs text-slate-500">Review the A4 layout below and export in your preferred format.</p>
-                 </div>
-               </div>
-               <div className="flex flex-wrap items-center gap-2.5">
-                 <button type="button" onClick={() => window.print()}
-                   className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[.98] sm:flex-none">
-                   <Printer className="h-4 w-4" /> Print
-                 </button>
-                 <button type="button" disabled={downloading === 'pdf'} onClick={() => download('pdf')}
-                   className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-500 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-rose-500/30 transition hover:brightness-110 active:scale-[.98] disabled:opacity-60 sm:flex-none">
-                   {downloading === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
-                   {downloading === 'pdf' ? 'Generating PDF…' : 'Download PDF'}
-                 </button>
-                 <button type="button" disabled={downloading === 'docx'} onClick={() => download('docx')}
-                   className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-indigo-600/30 transition hover:brightness-110 active:scale-[.98] disabled:opacity-60 sm:flex-none">
-                   {downloading === 'docx' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                   {downloading === 'docx' ? 'Generating DOCX…' : 'Download DOCX'}
-                 </button>
-               </div>
-             </div>
- 
-             <div className="preview-scale-container rounded-3xl border border-slate-300/70 bg-slate-200/70 p-3 sm:p-6">
-               <ResumeSheet ref={sheetRef} state={resume} />
-             </div>
-           </div>
-         )}
- 
-         <footer className="no-print mt-8 text-center text-xs text-slate-400">
-           ProResume Studio · Guided 8-step MBA &amp; corporate resume builder · Your data never leaves this browser session.
-         </footer>
-       </main>
- 
-       {/* ---------- Parsing overlay ---------- */}
-       {parsing && (
-         <Modal>
-           <div className="text-center">
-             <Loader2 className="mx-auto h-11 w-11 animate-spin text-amber-500" />
-             <h3 className="mt-4 text-base font-bold text-slate-900">Extracting Text From Your Resume…</h3>
-             <p className="mt-1.5 text-xs text-slate-500">{parsing}</p>
-           </div>
-         </Modal>
-       )}
- 
-       {/* ---------- Incomplete warning ---------- */}
-       {showIncomplete && (
-         <Modal wide>
-           <div className="flex items-start gap-3">
-             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
-               <AlertTriangle className="h-5 w-5" />
-             </div>
-             <div className="flex-1">
-               <h3 className="text-lg font-bold text-slate-900">Some Resume Details Are Still Missing</h3>
-               <p className="mt-1 text-sm text-slate-600">
-                 The following fields are currently blank. Completing them will make your resume match the executive template:
-               </p>
-               <ul className="mt-3 max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-900">
-                 {missing.map((m, i) => (
-                   <li key={i} className="flex items-center justify-between gap-2">
-                     <span>• <strong>Step {m.step}:</strong> {m.label}</span>
-                     <button type="button" onClick={() => { setShowIncomplete(false); goToStep(m.step); }}
-                       className="font-semibold text-amber-700 underline transition hover:text-amber-950">
-                       Edit
-                     </button>
-                   </li>
-                 ))}
-               </ul>
-             </div>
-           </div>
-           <div className="mt-6 flex flex-wrap justify-end gap-3">
-             <button type="button" onClick={jumpToMissing}
-               className="rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-amber-500/30 transition hover:brightness-110 active:scale-[.98]">
-               Fill Missing Details
-             </button>
-             <button type="button" onClick={forcePreview}
-               className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-200 active:scale-[.98]">
-               Build Anyway
-             </button>
-           </div>
-         </Modal>
-       )}
- 
-       {/* ---------- Reset confirmation ---------- */}
-       {showReset && (
-         <Modal>
-           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
-             <Trash2 className="h-5 w-5" />
-           </div>
-           <h3 className="mt-4 text-lg font-bold text-slate-900">Clear Session Data?</h3>
-           <p className="mt-2 text-sm text-slate-600">
-             This will erase all details currently stored in your temporary browser session and reset the builder to step 1.
-           </p>
-           <div className="mt-6 flex justify-end gap-3">
-             <button type="button" onClick={() => setShowReset(false)}
-               className="rounded-xl bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-200 active:scale-[.98]">
-               Cancel
-             </button>
-             <button type="button" onClick={executeReset}
-               className="rounded-xl bg-gradient-to-r from-rose-500 to-red-500 px-4 py-2 text-sm font-semibold text-white shadow-md shadow-rose-500/30 transition hover:brightness-110 active:scale-[.98]">
-               Yes, Clear Everything
-             </button>
-           </div>
-         </Modal>
-       )}
- 
-       {/* ---------- Toasts ---------- */}
-       <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col gap-2">
-         {toasts.map((t) => (
-           <div key={t.id}
-             className={`prs-toast pointer-events-auto flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium text-white shadow-lg ${
-               t.type === 'success'
-                 ? 'border-emerald-500 bg-emerald-600'
-                 : t.type === 'warning'
-                   ? 'border-amber-500 bg-amber-600'
-                   : 'border-slate-700 bg-slate-900'
-             }`}>
-             {t.type === 'success' ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : t.type === 'warning' ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <Sparkles className="h-4 w-4 shrink-0" />}
-             {t.message}
-           </div>
-         ))}
-       </div>
-     </div>
-   );
- }
- 
- /* ============================================================================
-    8. INTERNAL CSS (fonts, ambient background, A4 sheet, motion, print)
-    ============================================================================ */
- 
- const INTERNAL_CSS = `
- @import url('https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400&family=Inter:wght@400;500;600;700;800&display=swap');
- 
- .prs-root {
-   font-family: 'Inter', system-ui, -apple-system, sans-serif;
-   background:
-     radial-gradient(900px 480px at 8% -5%, rgba(99,102,241,.20), transparent 60%),
-     radial-gradient(800px 440px at 96% 0%, rgba(217,70,239,.14), transparent 60%),
-     radial-gradient(700px 500px at 50% 115%, rgba(20,184,166,.14), transparent 60%),
-     linear-gradient(180deg, #eef2ff 0%, #f1f5f9 42%, #f8fafc 100%);
-   background-attachment: fixed;
- }
- .prs-hero {
-   background:
-     radial-gradient(560px 260px at 88% -30%, rgba(217,70,239,.45), transparent 62%),
-     radial-gradient(520px 300px at -5% 120%, rgba(20,184,166,.40), transparent 62%),
-     linear-gradient(120deg, #0f172a 0%, #1e1b4b 46%, #312e81 100%);
- }
- .prs-gradient-text {
-   background: linear-gradient(90deg, #a5b4fc, #f0abfc, #5eead4);
-   -webkit-background-clip: text;
-   background-clip: text;
-   color: transparent;
- }
- .prs-input { outline: none; transition: border-color .18s ease, box-shadow .18s ease, background .18s ease; }
- .prs-input:focus { box-shadow: 0 0 0 4px rgba(99,102,241,.16); }
- .prs-card { transition: border-color .18s ease, box-shadow .18s ease; }
- .prs-card:focus-within { border-color: #c7d2fe; box-shadow: 0 10px 28px -16px rgba(79,70,229,.35); }
- .prs-scroll { scrollbar-width: none; }
- .prs-scroll::-webkit-scrollbar { display: none; }
- 
- @keyframes prsFadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
- @keyframes prsPop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
- @keyframes prsFade { from { opacity: 0; } to { opacity: 1; } }
- @keyframes prsToast { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
- .prs-step { animation: prsFadeUp .38s ease both; }
- .prs-pop { animation: prsPop .28s ease both; }
- .prs-fade { animation: prsFade .22s ease both; }
- .prs-toast { animation: prsToast .3s ease both; }
- @media (prefers-reduced-motion: reduce) {
-   .prs-step, .prs-pop, .prs-fade, .prs-toast { animation: none; }
- }
- 
- /* A4 resume sheet — crisp preview & PDF export */
- .a4-sheet {
-   width: 210mm;
-   min-height: 297mm;
-   padding: 12mm 14mm;
-   margin: 0 auto;
-   background: #ffffff;
-   color: #000000;
-   font-family: 'Carlito', 'Calibri', Arial, sans-serif;
-   font-size: 10.5pt;
-   line-height: 1.32;
-   box-shadow: 0 18px 44px -12px rgba(15,23,42,.28);
-   box-sizing: border-box;
- }
- .resume-section-header {
-   font-size: 11pt;
-   font-weight: 700;
-   text-transform: uppercase;
-   letter-spacing: .4px;
-   color: #0f172a;
-   border-bottom: 1.25px solid #1e293b;
-   padding-bottom: 2px;
-   margin-top: 10px;
-   margin-bottom: 5px;
- }
- .resume-bullet-list { list-style-type: disc; margin-left: 16px; margin-top: 2px; margin-bottom: 4px; }
- .resume-bullet-list li { margin-bottom: 2px; padding-left: 2px; }
- 
- @media (max-width: 820px) {
-   .preview-scale-container { overflow-x: auto; }
- }
- @media print {
-   body { background: #ffffff !important; }
-   .no-print { display: none !important; }
-   .a4-sheet {
-     box-shadow: none !important;
-     margin: 0 !important;
-     padding: 10mm 12mm !important;
-     width: 100% !important;
-     min-height: auto !important;
-   }
-   .preview-scale-container { background: none !important; border: none !important; padding: 0 !important; }
- }
- `;
- 
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle, ArrowLeft, ArrowRight, Award, Briefcase, Check, CheckCircle2,
+  Download, Eye, FileDown, FileText, FileUp, FolderKanban, GraduationCap,
+  Languages, Link2, Loader2, Mail, MapPin, Phone, Plus, Printer, ShieldCheck,
+  Sparkles, Target, Trash2, Trophy, Upload, User, Wand2, Wrench, X,
+} from 'lucide-react';
+
+/* ============================================================================
+   1. CONSTANTS, STATE SHAPES & SAMPLE DATA
+   ============================================================================ */
+
+const STORAGE_KEY = 'proresume_ephemeral_session_v1';
+
+const STEPS = [
+  { id: 1, short: 'Header', title: 'Header & Contact Information', icon: User, hint: 'Who you are and how recruiters reach you' },
+  { id: 2, short: 'Objective', title: 'Career Objective', icon: Target, hint: 'Your target role in 2–3 sharp lines' },
+  { id: 3, short: 'Skills', title: 'Key Skills', icon: Sparkles, hint: 'Functional strengths, tools and languages' },
+  { id: 4, short: 'Education', title: 'Education History', icon: GraduationCap, hint: 'MBA → Graduation → HSC → SSC' },
+  { id: 5, short: 'Experience', title: 'Internships & Work Experience', icon: Briefcase, hint: 'Roles with quantified impact bullets' },
+  { id: 6, short: 'Projects', title: 'Academic & Live Projects', icon: FolderKanban, hint: 'Live, capstone and research projects' },
+  { id: 7, short: 'Leadership', title: 'Leadership & Achievements', icon: Trophy, hint: 'Positions of responsibility and wins' },
+  { id: 8, short: 'Certs & Interests', title: 'Certifications & Interests', icon: Award, hint: 'Credentials and what you enjoy' },
+];
+
+const getEmptyState = () => ({
+  header: { fullName: '', headline: '', specializations: '', location: '', phone: '', email: '', linkedin: '' },
+  objective: '',
+  skills: { functional: '', tools: '', languages: '' },
+  education: [{ degreeAndInst: '', score: '', year: '' }],
+  experience: { totalExperience: '', items: [{ roleAndCompany: '', duration: '', bullets: [''] }] },
+  projects: [{ title: '', duration: '', bullets: [''] }],
+  leadership: [''],
+  certifications: [{ nameAndIssuer: '', date: '' }],
+  interests: '',
+});
+
+const getSampleState = () => ({
+  header: {
+    fullName: 'FIRSTNAME LASTNAME',
+    headline: 'MBA, Marketing',
+    specializations: 'Brand Management · Market Research · Sales Strategy',
+    location: 'Mumbai, Maharashtra',
+    phone: '+91 XXXXX XXXXX',
+    email: 'firstname.lastname@email.com',
+    linkedin: 'linkedin.com/in/yourname',
+  },
+  objective: 'To secure a Brand Management Trainee role in the FMCG sector, leveraging my market research and consumer insight skills to drive brand growth and market share.',
+  skills: {
+    functional: 'Brand management, market research, consumer insights, sales and distribution',
+    tools: 'Advanced Excel, Power BI, SPSS, Google Analytics, Canva',
+    languages: 'English, Hindi, Marathi',
+  },
+  education: [
+    { degreeAndInst: 'MBA, Marketing, ABC Institute of Management, University of Mumbai', score: 'CGPA 8.2', year: '2025 – 2027' },
+    { degreeAndInst: 'BBA, XYZ College, University of Mumbai', score: 'CGPA 8.5', year: '2025' },
+    { degreeAndInst: 'HSC, Commerce, Maharashtra State Board', score: '82%', year: '2022' },
+    { degreeAndInst: 'SSC, Maharashtra State Board', score: '88%', year: '2020' },
+  ],
+  experience: {
+    totalExperience: '24 months',
+    items: [
+      {
+        roleAndCompany: 'Summer Intern, Marketing, ABC Consumer Products Ltd, Mumbai',
+        duration: 'Apr 2026 – Jun 2026',
+        bullets: [
+          'Analysed 12 months of sales data across 40 distributors to flag 3 underperforming territories',
+          'Surveyed 150 retailers; recommendations adopted in the Q3 trade scheme',
+        ],
+      },
+      {
+        roleAndCompany: 'Sales Executive, XYZ Paints Ltd, Pune',
+        duration: 'Jul 2023 – Jun 2025',
+        bullets: [
+          'Managed 25 dealer accounts worth ₹40 lakh a month; achieved 112% of the annual target',
+          'Onboarded 8 new dealers in 2 untapped districts, adding ₹6 lakh in monthly sales',
+        ],
+      },
+    ],
+  },
+  projects: [
+    {
+      title: 'Live Project: Go-to-market plan for a new snack brand',
+      duration: 'Sep 2026 – Nov 2026',
+      bullets: ['Built the launch plan from 200 consumer responses and a map of 6 competitors'],
+    },
+  ],
+  leadership: [
+    'Marketing Club Member: organised 3 industry talks with 200+ attendees',
+    'Winner, inter B-school case competition 2026, among 60 teams',
+    'Placement Committee Representative: coordinated 15+ recruiter visits for a batch of 120',
+  ],
+  certifications: [
+    { nameAndIssuer: 'Google Analytics Certification, Google', date: 'Jan 2026' },
+    { nameAndIssuer: 'Power BI Data Analyst, Microsoft', date: 'Mar 2026' },
+  ],
+  interests: 'Trekking, reading business biographies, chess',
+});
+
+/* ============================================================================
+   2. MISSING-DETAILS AUDIT ENGINE (pure — same rules as the original)
+   ============================================================================ */
+
+function auditResume(state) {
+  const missing = [];
+  const { header, objective, skills, education, experience, projects, leadership, certifications, interests } = state;
+  const blank = (v) => !String(v || '').trim();
+
+  if (blank(header.fullName)) missing.push({ step: 1, label: 'Full Name' });
+  if (blank(header.headline)) missing.push({ step: 1, label: 'Degree / Headline' });
+  if (blank(header.specializations)) missing.push({ step: 1, label: 'Core Focus Areas' });
+  if (blank(header.location)) missing.push({ step: 1, label: 'City, State' });
+  if (blank(header.phone)) missing.push({ step: 1, label: 'Phone Number' });
+  if (blank(header.email)) missing.push({ step: 1, label: 'Email Address' });
+  if (blank(header.linkedin)) missing.push({ step: 1, label: 'LinkedIn URL' });
+  if (blank(objective)) missing.push({ step: 2, label: 'Career Objective' });
+  if (blank(skills.functional)) missing.push({ step: 3, label: 'Functional Skills' });
+  if (blank(skills.tools)) missing.push({ step: 3, label: 'Tools & Software' });
+  if (blank(skills.languages)) missing.push({ step: 3, label: 'Languages Known' });
+
+  const validEdu = education.filter((e) => e.degreeAndInst.trim() || e.score.trim() || e.year.trim());
+  if (validEdu.length === 0) missing.push({ step: 4, label: 'Education History' });
+  else if (validEdu.some((e) => !e.score.trim() || !e.year.trim()))
+    missing.push({ step: 4, label: 'Education CGPA/% or Year' });
+
+  const validExp = experience.items.filter((e) => e.roleAndCompany.trim() || e.bullets.some((b) => b.trim()));
+  if (validExp.length === 0) missing.push({ step: 5, label: 'Internships / Work Experience' });
+  else if (validExp.some((e) => !e.duration.trim()))
+    missing.push({ step: 5, label: 'Experience Dates/Duration' });
+
+  if (!projects.some((p) => p.title.trim() || p.bullets.some((b) => b.trim())))
+    missing.push({ step: 6, label: 'Projects' });
+  if (!leadership.some((l) => l.trim())) missing.push({ step: 7, label: 'Leadership & Achievements' });
+  if (!certifications.some((c) => c.nameAndIssuer.trim() || c.date.trim()))
+    missing.push({ step: 8, label: 'Certifications' });
+  if (blank(interests)) missing.push({ step: 8, label: 'Interests & Hobbies' });
+
+  return missing;
+}
+const TOTAL_CHECKS = 18; // max audit entries — drives the completeness meter
+
+/* ============================================================================
+   3. HEURISTIC RESUME PARSER (imported PDF/DOCX text → template sections)
+   ============================================================================ */
+
+function parseResumeRawText(rawText) {
+  const state = getEmptyState();
+  const lines = rawText.split(/\r?\n/).map((l) => l.replace(/ /g, ' ').trim()).filter(Boolean);
+
+  const SECTION_RULES = [
+    { key: 'objective', regex: /^(career\s*objective|objective|professional\s*summary|executive\s*summary|summary|profile|about\s*me)\b[:\-]?$/i },
+    { key: 'skills', regex: /^(key\s*skills|core\s*skills|technical\s*skills|skills|core\s*competencies|areas\s*of\s*expertise|skills\s*&\s*competencies)\b[:\-]?$/i },
+    { key: 'education', regex: /^(education|academic\s*qualification|academic\s*qualifications|educational\s*qualification|academic\s*background|academics)\b[:\-]?$/i },
+    { key: 'experience', regex: /^(internships?\s*(&|and)?\s*work\s*experience|work\s*experience|professional\s*experience|experience|employment\s*history|internships?|summer\s*internship)\b[:\-]?$/i },
+    { key: 'projects', regex: /^(projects|academic\s*projects|live\s*projects|key\s*projects|research\s*projects)\b[:\-]?$/i },
+    { key: 'leadership', regex: /^(leadership\s*(&|and)?\s*achievements?|positions?\s*of\s*responsibility|extra[\s-]*curricular(\s*activities)?|achievements?|awards?\s*(&|and)?\s*achievements?|honors?\s*(&|and)?\s*awards?)\b[:\-]?$/i },
+    { key: 'certifications', regex: /^(certifications?|courses?\s*(&|and)?\s*certifications?|licenses?\s*(&|and)?\s*certifications?|professional\s*certifications?)\b[:\-]?$/i },
+    { key: 'interests', regex: /^(interests?|hobbies|interests?\s*(&|and)?\s*hobbies|personal\s*interests?)\b[:\-]?$/i },
+  ];
+  const detectSection = (line) => {
+    const clean = line.replace(/[:\-–—|]+$/, '').trim();
+    if (clean.length > 55) return null;
+    const rule = SECTION_RULES.find((r) => r.regex.test(clean));
+    return rule ? rule.key : null;
+  };
+
+  const buckets = { header: [], objective: [], skills: [], education: [], experience: [], projects: [], leadership: [], certifications: [], interests: [] };
+  let current = 'header';
+  for (const line of lines) {
+    const matched = detectSection(line);
+    if (matched) current = matched;
+    else buckets[current].push(line);
+  }
+
+  /* Header & contact */
+  const top = lines.slice(0, 12).join(' | ');
+  const email = top.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+  if (email) state.header.email = email[0];
+  const phone = top.match(/(?:\+91[\s-]?)?(?:\d[\s-]?){10,12}/);
+  if (phone && phone[0].replace(/\D/g, '').length >= 10) state.header.phone = phone[0].trim();
+  const linkedin = top.match(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[a-zA-Z0-9_-]+/i);
+  if (linkedin) state.header.linkedin = linkedin[0].replace(/^https?:\/\/(www\.)?/i, '');
+
+  const nonContact = [];
+  (buckets.header.length ? buckets.header : lines.slice(0, 4)).forEach((line) => {
+    const kept = [];
+    line.split(/\s*\|\s*|\s*•\s*|\t+/).map((t) => t.trim()).filter(Boolean).forEach((tok) => {
+      if (state.header.email && tok.includes(state.header.email)) return;
+      if (state.header.phone && tok.includes(state.header.phone)) return;
+      if (state.header.linkedin && tok.toLowerCase().includes('linkedin.com')) return;
+      if (!state.header.location && /^[A-Z][a-zA-Z\s]+,\s*[A-Z][a-zA-Z\s]+$/.test(tok) &&
+          !/(MBA|BBA|B\.Tech|B\.Com|Management|Marketing|Finance)/i.test(tok)) {
+        state.header.location = tok;
+        return;
+      }
+      kept.push(tok);
+    });
+    if (kept.length) nonContact.push(kept);
+  });
+  if (nonContact.length) {
+    state.header.fullName = nonContact[0][0] || '';
+    if (nonContact.length > 1) {
+      state.header.headline = nonContact[1][0] || '';
+      if (nonContact[1].length > 1) state.header.specializations = nonContact[1].slice(1).join(' · ');
+    }
+  }
+
+  if (buckets.objective.length) state.objective = buckets.objective.join(' ').replace(/\s+/g, ' ').trim();
+
+  /* Skills */
+  if (buckets.skills.length) {
+    let categorized = false;
+    const rest = [];
+    buckets.skills.forEach((line) => {
+      const fn = line.match(/^(?:functional(?:\s*skills)?|domain(?:\s*skills)?|core\s*skills)\s*[:\-]\s*(.+)$/i);
+      const tl = line.match(/^(?:tools?(?:\s*&\s*software)?|software|technical(?:\s*skills)?|technologies)\s*[:\-]\s*(.+)$/i);
+      const lg = line.match(/^(?:languages?(?:\s*known)?)\s*[:\-]\s*(.+)$/i);
+      if (fn) { state.skills.functional = fn[1].trim(); categorized = true; }
+      else if (tl) { state.skills.tools = tl[1].trim(); categorized = true; }
+      else if (lg) { state.skills.languages = lg[1].trim(); categorized = true; }
+      else rest.push(line.replace(/^[•\-*▪]\s*/, ''));
+    });
+    if (rest.length && (!categorized || !state.skills.functional)) state.skills.functional = rest.join(', ');
+  }
+
+  const extractDateAndTitle = (line) => {
+    const clean = line.replace(/^[•\-*▪]\s*/, '').trim();
+    const m = clean.match(/((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}\s*(?:[-–—to]+\s*(?:Present|Current|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*\d{4}))?|\b20\d{2}\s*[-–—]\s*(?:20\d{2}|Present|Current)\b|\b20\d{2}\b)$/i);
+    return m
+      ? { left: clean.slice(0, m.index).replace(/[\s|,\-–—]+$/, '').trim(), date: m[1].trim() }
+      : { left: clean, date: '' };
+  };
+
+  /* Education */
+  if (buckets.education.length) {
+    const entries = [];
+    buckets.education.forEach((line) => {
+      const { left, date } = extractDateAndTitle(line);
+      let degreeAndInst = left;
+      let score = '';
+      const sm = left.match(/(?:\|\s*)?((?:CGPA|GPA|Percentage|Marks)\s*[:\-]?\s*\d+(?:\.\d+)?%?|\b\d{2}(?:\.\d+)?%)/i);
+      if (sm) {
+        score = sm[1].trim();
+        degreeAndInst = left.replace(sm[0], '').replace(/[\s|,\-–—]+$/, '').trim();
+      }
+      if (degreeAndInst || score || date) entries.push({ degreeAndInst, score, year: date });
+    });
+    if (entries.length) state.education = entries;
+  }
+
+  const parseItemized = (block) => {
+    const items = [];
+    let cur = null;
+    block.forEach((line) => {
+      const isBullet = /^[•\-*▪●◦]\s+/.test(line);
+      const { left, date } = extractDateAndTitle(line);
+      if (!isBullet && (date || !cur)) {
+        if (cur) items.push(cur);
+        cur = { title: left, duration: date, bullets: [] };
+      } else if (cur) cur.bullets.push(line.replace(/^[•\-*▪●◦]\s*/, '').trim());
+      else cur = { title: left, duration: date, bullets: [] };
+    });
+    if (cur) items.push(cur);
+    return items;
+  };
+
+  /* Experience */
+  if (buckets.experience.length) {
+    const expLines = [];
+    buckets.experience.forEach((line) => {
+      const total = line.match(/^total\s*(?:work\s*)?experience\s*[:\-]\s*(.+)$/i);
+      if (total) state.experience.totalExperience = total[1].trim();
+      else expLines.push(line);
+    });
+    const parsed = parseItemized(expLines);
+    if (parsed.length)
+      state.experience.items = parsed.map((i) => ({
+        roleAndCompany: i.title, duration: i.duration, bullets: i.bullets.length ? i.bullets : [''],
+      }));
+  }
+
+  /* Projects / leadership / certifications / interests */
+  if (buckets.projects.length) {
+    const parsed = parseItemized(buckets.projects);
+    if (parsed.length)
+      state.projects = parsed.map((i) => ({ title: i.title, duration: i.duration, bullets: i.bullets.length ? i.bullets : [''] }));
+  }
+  if (buckets.leadership.length) {
+    const items = buckets.leadership.map((l) => l.replace(/^[•\-*▪●◦]\s*/, '').trim()).filter(Boolean);
+    if (items.length) state.leadership = items;
+  }
+  if (buckets.certifications.length) {
+    const items = buckets.certifications
+      .map((line) => { const { left, date } = extractDateAndTitle(line); return { nameAndIssuer: left, date }; })
+      .filter((c) => c.nameAndIssuer || c.date);
+    if (items.length) state.certifications = items;
+  }
+  if (buckets.interests.length)
+    state.interests = buckets.interests.map((l) => l.replace(/^[•\-*▪●◦]\s*/, '').trim()).join(', ');
+
+  return state;
+}
+
+/* ============================================================================
+   4. ON-DEMAND CDN LIBRARIES (import parsers + exporters — no npm installs)
+   ============================================================================ */
+
+const CDN = {
+  html2pdf: 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js',
+  docx: 'https://unpkg.com/docx@8.5.0/build/index.umd.js',
+  fileSaver: 'https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js',
+  pdfjs: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+  pdfWorker: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+  mammoth: 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js',
+};
+
+const scriptCache = {};
+function loadScript(src) {
+  if (!scriptCache[src]) {
+    scriptCache[src] = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('A helper library could not be loaded. Check your connection and try again.'));
+      document.head.appendChild(s);
+    });
+  }
+  return scriptCache[src];
+}
+
+async function extractTextFromPDF(file) {
+  await loadScript(CDN.pdfjs);
+  const pdfjsLib = window.pdfjsLib;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = CDN.pdfWorker;
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const fullLines = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const { items } = await page.getTextContent();
+    const rows = [];
+    items.forEach((item) => {
+      const str = (item.str || '').trim();
+      if (!str) return;
+      const x = item.transform ? item.transform[4] : 0;
+      const y = item.transform ? Math.round(item.transform[5] / 4) * 4 : 0;
+      let row = rows.find((r) => Math.abs(r.y - y) <= 4);
+      if (!row) { row = { y, parts: [] }; rows.push(row); }
+      row.parts.push({ x, str });
+    });
+    rows.sort((a, b) => b.y - a.y);
+    rows.forEach((row) => {
+      row.parts.sort((a, b) => a.x - b.x);
+      let line = '';
+      row.parts.forEach((part, i) => {
+        if (i > 0) {
+          const prev = row.parts[i - 1];
+          line += part.x - (prev.x + prev.str.length * 4.5) > 45 ? '   ' : ' ';
+        }
+        line += part.str;
+      });
+      if (line.trim()) fullLines.push(line.trim());
+    });
+  }
+  return fullLines.join('\n');
+}
+
+async function extractTextFromDOCX(file) {
+  await loadScript(CDN.mammoth);
+  const result = await window.mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
+  return result.value || '';
+}
+
+const safeFileName = (state, ext) => {
+  const clean = (state.header.fullName || 'Resume').trim().replace(/[^a-zA-Z0-9_\-\s]/g, '').replace(/\s+/g, '_');
+  return `${clean || 'Resume'}_CV.${ext}`;
+};
+
+async function exportPDF(element, state) {
+  await loadScript(CDN.html2pdf);
+  await window.html2pdf()
+    .set({
+      margin: 0,
+      filename: safeFileName(state, 'pdf'),
+      image: { type: 'jpeg', quality: 0.98 },
+      html2canvas: { scale: 2, useCORS: true, letterRendering: true },
+      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+    })
+    .from(element)
+    .save();
+}
+
+async function exportDOCX(state) {
+  await Promise.all([loadScript(CDN.docx), loadScript(CDN.fileSaver)]);
+  const { Document, Packer, Paragraph, TextRun, BorderStyle, TabStopType, AlignmentType } = window.docx;
+  const { header, objective, skills, education, experience, projects, leadership, certifications, interests } = state;
+  const children = [];
+  const run = (text, opts = {}) => new TextRun({ text, size: 21, font: 'Calibri', ...opts });
+  const heading = (title) => new Paragraph({
+    spacing: { before: 160, after: 60 },
+    border: { bottom: { color: '1E293B', space: 2, style: BorderStyle.SINGLE, size: 8 } },
+    children: [run(title, { bold: true, size: 22, color: '0F172A' })],
+  });
+  const splitRow = (leftRuns, rightText, boldRight = false) => new Paragraph({
+    spacing: { before: 30, after: 30 },
+    tabStops: [{ type: TabStopType.RIGHT, position: 10400 }],
+    children: [...leftRuns, run(`\t${rightText || ''}`, { bold: boldRight })],
+  });
+  const bullet = (text) => new Paragraph({ bullet: { level: 0 }, spacing: { after: 20 }, children: [run(text)] });
+
+  children.push(new Paragraph({
+    spacing: { after: 30 },
+    children: [run((header.fullName.trim() || 'FIRSTNAME LASTNAME').toUpperCase(), { bold: true, size: 36, color: '0F172A' })],
+  }));
+  const subtitle = [header.headline.trim(), header.specializations.trim()].filter(Boolean);
+  if (subtitle.length)
+    children.push(new Paragraph({ spacing: { after: 20 }, children: [run(subtitle.join('  |  '), { bold: true, color: '1E293B' })] }));
+  const contact = [header.location.trim(), header.phone.trim(), header.email.trim(), header.linkedin.trim()].filter(Boolean);
+  if (contact.length)
+    children.push(new Paragraph({ spacing: { after: 60 }, children: [run(contact.join('  |  '), { size: 19, color: '334155' })] }));
+
+  if (objective.trim()) {
+    children.push(heading('CAREER OBJECTIVE'));
+    children.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { after: 60 }, children: [run(objective.trim())] }));
+  }
+  if (skills.functional.trim() || skills.tools.trim() || skills.languages.trim()) {
+    children.push(heading('KEY SKILLS'));
+    [['Functional', skills.functional], ['Tools', skills.tools], ['Languages', skills.languages]].forEach(([label, val]) => {
+      if (val.trim())
+        children.push(new Paragraph({ spacing: { after: 25 }, children: [run(`${label}: `, { bold: true }), run(val.trim())] }));
+    });
+  }
+  const validEdu = education.filter((e) => e.degreeAndInst.trim() || e.score.trim() || e.year.trim());
+  if (validEdu.length) {
+    children.push(heading('EDUCATION'));
+    validEdu.forEach((e) =>
+      children.push(splitRow([run([e.degreeAndInst.trim(), e.score.trim()].filter(Boolean).join('  |  '))], e.year.trim(), true)));
+  }
+  const validExp = experience.items.filter((e) => e.roleAndCompany.trim() || e.bullets.some((b) => b.trim()));
+  if (experience.totalExperience.trim() || validExp.length) {
+    children.push(heading('INTERNSHIPS & WORK EXPERIENCE'));
+    if (experience.totalExperience.trim())
+      children.push(new Paragraph({ spacing: { after: 40 }, children: [run(`Total work experience: ${experience.totalExperience.trim()}`, { bold: true })] }));
+    validExp.forEach((exp) => {
+      children.push(splitRow([run(exp.roleAndCompany.trim(), { bold: true })], exp.duration.trim(), true));
+      exp.bullets.filter((b) => b.trim()).forEach((b) => children.push(bullet(b.trim())));
+    });
+  }
+  const validProjects = projects.filter((p) => p.title.trim() || p.bullets.some((b) => b.trim()));
+  if (validProjects.length) {
+    children.push(heading('PROJECTS'));
+    validProjects.forEach((p) => {
+      children.push(splitRow([run(p.title.trim(), { bold: true })], p.duration.trim(), true));
+      p.bullets.filter((b) => b.trim()).forEach((b) => children.push(bullet(b.trim())));
+    });
+  }
+  const validLeadership = leadership.filter((l) => l.trim());
+  if (validLeadership.length) {
+    children.push(heading('LEADERSHIP & ACHIEVEMENTS'));
+    validLeadership.forEach((l) => children.push(bullet(l.trim())));
+  }
+  const validCerts = certifications.filter((c) => c.nameAndIssuer.trim() || c.date.trim());
+  if (validCerts.length) {
+    children.push(heading('CERTIFICATIONS'));
+    validCerts.forEach((c) => children.push(splitRow([run(c.nameAndIssuer.trim())], c.date.trim())));
+  }
+  if (interests.trim()) {
+    children.push(heading('INTERESTS'));
+    children.push(new Paragraph({ spacing: { after: 30 }, children: [run(interests.trim())] }));
+  }
+
+  const doc = new Document({
+    sections: [{ properties: { page: { margin: { top: 680, bottom: 680, left: 780, right: 780 } } }, children }],
+  });
+  window.saveAs(await Packer.toBlob(doc), safeFileName(state, 'docx'));
+}
+
+/* ============================================================================
+   5. SMALL UI BUILDING BLOCKS
+   ============================================================================ */
+
+function MissingTag({ show, text = 'Not found in uploaded resume — please fill in' }) {
+  if (!show) return null;
+  return (
+    <span className="ml-2 inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-100/90 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+      <AlertTriangle className="h-3 w-3" /> {text}
+    </span>
+  );
+}
+
+const inputClass = (missing) =>
+  `prs-input w-full rounded-xl border px-4 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 ${
+    missing
+      ? 'border-amber-400 bg-amber-50/50 focus:border-amber-500'
+      : 'border-slate-300 bg-white focus:border-indigo-500'
+  }`;
+
+function Field({ label, icon: Icon, value, onChange, placeholder, type = 'text', audit = false, className = '' }) {
+  const missing = audit && !String(value || '').trim();
+  return (
+    <div className={className}>
+      <label className="mb-1.5 flex flex-wrap items-center text-sm font-semibold text-slate-700">
+        {Icon && <Icon className="mr-1.5 h-4 w-4 text-indigo-500" />}
+        {label}
+        <MissingTag show={missing} />
+      </label>
+      <input type={type} value={value} placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)} className={inputClass(missing)} />
+    </div>
+  );
+}
+
+function AddButton({ onClick, children }) {
+  return (
+    <button type="button" onClick={onClick}
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 active:scale-[.98]">
+      <Plus className="h-3.5 w-3.5" /> {children}
+    </button>
+  );
+}
+
+function RemoveButton({ onClick, label = 'Remove' }) {
+  return (
+    <button type="button" onClick={onClick}
+      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-rose-500 transition hover:bg-rose-50 hover:text-rose-700">
+      <Trash2 className="h-3.5 w-3.5" /> {label}
+    </button>
+  );
+}
+
+function AuditNotice({ show, children }) {
+  if (!show) return null;
+  return (
+    <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-semibold text-amber-900">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+function BulletRows({ bullets, onChange, onAdd, onRemove, placeholder, label }) {
+  return (
+    <div className="space-y-2 pt-1">
+      <div className="flex items-center justify-between">
+        <label className="text-xs font-semibold text-slate-600">{label}</label>
+        <button type="button" onClick={onAdd}
+          className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 transition hover:text-indigo-800">
+          <Plus className="h-3.5 w-3.5" /> Add Bullet
+        </button>
+      </div>
+      {bullets.map((b, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
+          <input value={b} placeholder={placeholder} onChange={(e) => onChange(i, e.target.value)}
+            className="prs-input flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-indigo-500" />
+          {bullets.length > 1 && (
+            <button type="button" onClick={() => onRemove(i)} title="Remove bullet"
+              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ChipPreview({ value, tone = 'indigo' }) {
+  const chips = String(value || '').split(',').map((c) => c.trim()).filter(Boolean);
+  if (!chips.length) return null;
+  const tones = {
+    indigo: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+    violet: 'border-violet-200 bg-violet-50 text-violet-700',
+    emerald: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+  };
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {chips.map((c, i) => (
+        <span key={i} className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${tones[tone]}`}>{c}</span>
+      ))}
+    </div>
+  );
+}
+
+function Modal({ children, wide = false }) {
+  return (
+    <div className="prs-fade fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+      <div className={`prs-pop w-full ${wide ? 'max-w-lg' : 'max-w-md'} rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl`}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   6. A4 RESUME SHEET (preview + PDF source — print-safe, Carlito/Calibri)
+   ============================================================================ */
+
+const ResumeSheet = React.forwardRef(function ResumeSheet({ state }, ref) {
+  const { header, objective, skills, education, experience, projects, leadership, certifications, interests } = state;
+  const subtitle = [header.headline.trim(), header.specializations.trim()].filter(Boolean);
+  const contact = [header.location.trim(), header.phone.trim(), header.email.trim(), header.linkedin.trim()].filter(Boolean);
+  const validEdu = education.filter((e) => e.degreeAndInst.trim() || e.score.trim() || e.year.trim());
+  const validExp = experience.items.filter((e) => e.roleAndCompany.trim() || e.bullets.some((b) => b.trim()));
+  const validProjects = projects.filter((p) => p.title.trim() || p.bullets.some((b) => b.trim()));
+  const validLeadership = leadership.filter((l) => l.trim());
+  const validCerts = certifications.filter((c) => c.nameAndIssuer.trim() || c.date.trim());
+  const split = (left, right, bold = false) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 2, fontWeight: bold ? 700 : 400 }}>
+      <span>{left}</span>
+      <span style={{ whiteSpace: 'nowrap', marginLeft: 12, fontWeight: 600 }}>{right}</span>
+    </div>
+  );
+
+  return (
+    <div ref={ref} className="a4-sheet">
+      <div style={{ marginBottom: 8 }}>
+        <div style={{ fontSize: '20pt', fontWeight: 700, letterSpacing: '0.5px', color: '#0f172a', lineHeight: 1.15 }}>
+          {header.fullName.trim() || 'FIRSTNAME LASTNAME'}
+        </div>
+        {subtitle.length > 0 && (
+          <div style={{ fontSize: '10.5pt', fontWeight: 600, color: '#1e293b', marginTop: 2 }}>{subtitle.join('  |  ')}</div>
+        )}
+        {contact.length > 0 && (
+          <div style={{ fontSize: '9.5pt', color: '#334155', marginTop: 2 }}>{contact.join('  |  ')}</div>
+        )}
+      </div>
+
+      {objective.trim() && (
+        <>
+          <div className="resume-section-header">CAREER OBJECTIVE</div>
+          <p style={{ margin: '0 0 4px', textAlign: 'justify' }}>{objective.trim()}</p>
+        </>
+      )}
+
+      {(skills.functional.trim() || skills.tools.trim() || skills.languages.trim()) && (
+        <>
+          <div className="resume-section-header">KEY SKILLS</div>
+          <div style={{ marginBottom: 4 }}>
+            {skills.functional.trim() && <div><strong>Functional:</strong> {skills.functional.trim()}</div>}
+            {skills.tools.trim() && <div><strong>Tools:</strong> {skills.tools.trim()}</div>}
+            {skills.languages.trim() && <div><strong>Languages:</strong> {skills.languages.trim()}</div>}
+          </div>
+        </>
+      )}
+
+      {validEdu.length > 0 && (
+        <>
+          <div className="resume-section-header">EDUCATION</div>
+          <div style={{ marginBottom: 4 }}>
+            {validEdu.map((e, i) => (
+              <React.Fragment key={i}>
+                {split([e.degreeAndInst.trim(), e.score.trim()].filter(Boolean).join('  |  '), e.year.trim())}
+              </React.Fragment>
+            ))}
+          </div>
+        </>
+      )}
+
+      {(experience.totalExperience.trim() || validExp.length > 0) && (
+        <>
+          <div className="resume-section-header">INTERNSHIPS &amp; WORK EXPERIENCE</div>
+          {experience.totalExperience.trim() && (
+            <div style={{ fontWeight: 700, marginBottom: 3 }}>Total work experience: {experience.totalExperience.trim()}</div>
+          )}
+          {validExp.map((exp, i) => (
+            <div key={i} style={{ marginBottom: 5 }}>
+              {split(exp.roleAndCompany.trim(), exp.duration.trim(), true)}
+              {exp.bullets.some((b) => b.trim()) && (
+                <ul className="resume-bullet-list">
+                  {exp.bullets.filter((b) => b.trim()).map((b, j) => <li key={j}>{b.trim()}</li>)}
+                </ul>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+
+      {validProjects.length > 0 && (
+        <>
+          <div className="resume-section-header">PROJECTS</div>
+          {validProjects.map((p, i) => (
+            <div key={i} style={{ marginBottom: 5 }}>
+              {split(p.title.trim(), p.duration.trim(), true)}
+              {p.bullets.some((b) => b.trim()) && (
+                <ul className="resume-bullet-list">
+                  {p.bullets.filter((b) => b.trim()).map((b, j) => <li key={j}>{b.trim()}</li>)}
+                </ul>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+
+      {validLeadership.length > 0 && (
+        <>
+          <div className="resume-section-header">LEADERSHIP &amp; ACHIEVEMENTS</div>
+          <ul className="resume-bullet-list">
+            {validLeadership.map((l, i) => <li key={i}>{l.trim()}</li>)}
+          </ul>
+        </>
+      )}
+
+      {validCerts.length > 0 && (
+        <>
+          <div className="resume-section-header">CERTIFICATIONS</div>
+          <div style={{ marginBottom: 4 }}>
+            {validCerts.map((c, i) => (
+              <React.Fragment key={i}>{split(c.nameAndIssuer.trim(), c.date.trim())}</React.Fragment>
+            ))}
+          </div>
+        </>
+      )}
+
+      {interests.trim() && (
+        <>
+          <div className="resume-section-header">INTERESTS</div>
+          <p style={{ margin: 0 }}>{interests.trim()}</p>
+        </>
+      )}
+    </div>
+  );
+});
+
+/* ============================================================================
+   7. MAIN APP
+   ============================================================================ */
+
+/**
+ * Tailwind fallback: utility classes (flex, px-4, rounded-2xl, …) only
+ * work if Tailwind is installed AND wired into the project's CSS. In a
+ * fresh Vite/Vercel project without that setup the page renders almost
+ * unstyled — only this file's internal CSS applies. So: probe whether a
+ * utility class actually takes effect, and if not, load Tailwind's Play
+ * CDN, which generates the utilities in the browser and watches for new
+ * classes as steps/modals render.
+ *
+ * Prefer the proper production setup? Then this never triggers:
+ *   npm install -D tailwindcss @tailwindcss/vite
+ *   vite.config.js → import tailwindcss from '@tailwindcss/vite'
+ *                    plugins: [react(), tailwindcss()]
+ *   src/index.css  → @import "tailwindcss";
+ *   src/main.jsx   → import './index.css'
+ * (Tailwind v3 instead: @tailwind base/components/utilities directives
+ * in index.css + content paths in tailwind.config.js.)
+ */
+function ensureTailwind() {
+  if (typeof document === 'undefined') return;
+  const probe = document.createElement('div');
+  probe.className = 'hidden'; // Tailwind utility — internal CSS doesn't define it
+  document.body.appendChild(probe);
+  const tailwindActive = window.getComputedStyle(probe).display === 'none';
+  probe.remove();
+  if (!tailwindActive && !document.querySelector('script[data-prs-tailwind]')) {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.tailwindcss.com';
+    s.dataset.prsTailwind = 'true';
+    document.head.appendChild(s);
+  }
+}
+
+export default function App() {
+  const [resume, setResume] = useState(getEmptyState);
+  const [step, setStep] = useState(1);
+  const [view, setView] = useState('wizard'); // 'wizard' | 'preview'
+  const [importAudit, setImportAudit] = useState(false);
+  const [missingDismissed, setMissingDismissed] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [parsing, setParsing] = useState(null); // status text while importing
+  const [showReset, setShowReset] = useState(false);
+  const [showIncomplete, setShowIncomplete] = useState(false);
+  const [downloading, setDownloading] = useState(null); // 'pdf' | 'docx'
+  const [toasts, setToasts] = useState([]);
+  const fileRef = useRef(null);
+  const sheetRef = useRef(null);
+
+  /* Load Tailwind from CDN if the host project hasn't configured it */
+  useEffect(() => { ensureTailwind(); }, []);
+
+  /* Ephemeral session: refresh starts clean, navigation auto-saves */
+  useEffect(() => {
+    try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* storage unavailable */ }
+  }, []);
+  useEffect(() => {
+    try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...resume, currentStep: step })); } catch (e) { /* ignore */ }
+  }, [resume, step]);
+
+  const missing = useMemo(() => auditResume(resume), [resume]);
+  const stepsWithMissing = useMemo(() => new Set(missing.map((m) => m.step)), [missing]);
+  const completeness = Math.round(((TOTAL_CHECKS - missing.length) / TOTAL_CHECKS) * 100);
+  const stepObj = STEPS[step - 1];
+
+  const toast = (message, type = 'info') => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t, { id, message, type }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3400);
+  };
+
+  /* Immutable patch helper: patch(d => { d.header.fullName = v }) */
+  const patch = (fn) =>
+    setResume((prev) => {
+      const draft = JSON.parse(JSON.stringify(prev));
+      fn(draft);
+      return draft;
+    });
+
+  const goToStep = (n) => {
+    if (n < 1 || n > STEPS.length) return;
+    setStep(n);
+    setView('wizard');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  /* ---- import ---- */
+  const processFile = async (file) => {
+    if (!file) return;
+    const lower = (file.name || '').toLowerCase();
+    const isPDF = lower.endsWith('.pdf') || file.type === 'application/pdf';
+    const isDOCX = lower.endsWith('.docx') ||
+      file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    if (!isPDF && !isDOCX) {
+      toast('Please upload a valid .pdf or .docx resume file.', 'warning');
+      return;
+    }
+    try {
+      setParsing(isPDF ? 'Reading PDF pages and line layout…' : 'Reading DOCX paragraphs and tables…');
+      const rawText = isPDF ? await extractTextFromPDF(file) : await extractTextFromDOCX(file);
+      if (!rawText || rawText.trim().length < 20)
+        throw new Error('Could not extract readable text. If this is a scanned image PDF, please upload a text-based PDF or DOCX.');
+      setParsing('Mapping extracted details to template sections…');
+      const parsed = parseResumeRawText(rawText);
+      const missingAfter = auditResume(parsed);
+      setResume(parsed);
+      setImportAudit(true);
+      setMissingDismissed(false);
+      setView('wizard');
+      setStep(missingAfter.length ? missingAfter[0].step : 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      toast(
+        missingAfter.length
+          ? `Resume imported! ${missingAfter.length} missing detail(s) highlighted for you.`
+          : 'Resume imported and all sections populated!',
+        missingAfter.length ? 'warning' : 'success'
+      );
+    } catch (err) {
+      console.error('Resume import error:', err);
+      toast(err.message || 'Failed to parse resume file.', 'warning');
+    } finally {
+      setParsing(null);
+    }
+  };
+
+  /* ---- actions ---- */
+  const loadSample = () => {
+    setResume(getSampleState());
+    setImportAudit(false);
+    setMissingDismissed(false);
+    toast('Template sample data loaded into session!', 'success');
+  };
+
+  const executeReset = () => {
+    setShowReset(false);
+    try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+    setResume(getEmptyState());
+    setImportAudit(false);
+    setMissingDismissed(false);
+    setStep(1);
+    setView('wizard');
+    toast('All session data cleared.', 'warning');
+  };
+
+  const attemptBuild = () => {
+    if (missing.length) setShowIncomplete(true);
+    else { setView('preview'); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  };
+  const forcePreview = () => {
+    setShowIncomplete(false);
+    setView('preview');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const jumpToMissing = () => {
+    setShowIncomplete(false);
+    setImportAudit(true);
+    setMissingDismissed(false);
+    goToStep(missing.length ? missing[0].step : 1);
+  };
+
+  const download = async (kind) => {
+    setDownloading(kind);
+    try {
+      if (kind === 'pdf') await exportPDF(sheetRef.current, resume);
+      else await exportDOCX(resume);
+      toast(`${kind.toUpperCase()} downloaded successfully!`, 'success');
+    } catch (err) {
+      console.error(`${kind} export error:`, err);
+      toast(kind === 'pdf' ? 'PDF export hit an error. Try Print → Save as PDF.' : 'Failed to generate DOCX file.', 'warning');
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  /* ---- step forms ---- */
+  const h = resume.header;
+  const renderStep = () => {
+    switch (step) {
+      case 1:
+        return (
+          <div className="space-y-6">
+            <div
+              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => { e.preventDefault(); setDragOver(false); processFile(e.dataTransfer?.files?.[0]); }}
+              className={`flex flex-col items-center justify-between gap-4 rounded-2xl border-2 border-dashed p-5 transition sm:flex-row ${
+                dragOver ? 'border-amber-500 bg-amber-50' : 'border-slate-300 bg-slate-50/80 hover:border-amber-400 hover:bg-amber-50/40'
+              }`}
+            >
+              <div className="flex items-center gap-3.5 text-center sm:text-left">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-md shadow-amber-500/30">
+                  <FileUp className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Already have an old resume? Auto-fill from PDF or DOCX</h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Drop your <strong>.pdf</strong> or <strong>.docx</strong> here — details are extracted in your browser and missing fields are flagged.
+                  </p>
+                </div>
+              </div>
+              <button type="button" onClick={() => fileRef.current?.click()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-amber-500/30 transition hover:brightness-110 active:scale-[.98]">
+                <Upload className="h-4 w-4" /> Upload PDF / DOCX
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              <Field className="md:col-span-2" label="Full Name *" icon={User} audit={importAudit}
+                value={h.fullName} placeholder="e.g., FIRSTNAME LASTNAME"
+                onChange={(v) => patch((d) => { d.header.fullName = v; })} />
+              <Field label="Degree / Primary Headline" icon={GraduationCap} audit={importAudit}
+                value={h.headline} placeholder="e.g., MBA, Marketing"
+                onChange={(v) => patch((d) => { d.header.headline = v; })} />
+              <Field label="Core Focus Areas (separated by · )" icon={Sparkles} audit={importAudit}
+                value={h.specializations} placeholder="e.g., Brand Management · Market Research · Sales Strategy"
+                onChange={(v) => patch((d) => { d.header.specializations = v; })} />
+              <Field label="City, State" icon={MapPin} audit={importAudit}
+                value={h.location} placeholder="e.g., Mumbai, Maharashtra"
+                onChange={(v) => patch((d) => { d.header.location = v; })} />
+              <Field label="Phone Number" icon={Phone} audit={importAudit}
+                value={h.phone} placeholder="e.g., +91 98765 43210"
+                onChange={(v) => patch((d) => { d.header.phone = v; })} />
+              <Field label="Email Address" icon={Mail} type="email" audit={importAudit}
+                value={h.email} placeholder="e.g., firstname.lastname@email.com"
+                onChange={(v) => patch((d) => { d.header.email = v; })} />
+              <Field label="LinkedIn Profile URL" icon={Link2} audit={importAudit}
+                value={h.linkedin} placeholder="e.g., linkedin.com/in/yourname"
+                onChange={(v) => patch((d) => { d.header.linkedin = v; })} />
+            </div>
+          </div>
+        );
+
+      case 2: {
+        const words = resume.objective.trim() ? resume.objective.trim().split(/\s+/).length : 0;
+        const missingObj = importAudit && !resume.objective.trim();
+        return (
+          <div>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center text-sm font-semibold text-slate-700">
+                <Target className="mr-1.5 h-4 w-4 text-indigo-500" />
+                Career Objective Statement <MissingTag show={missingObj} />
+              </label>
+              <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${words > 45 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500'}`}>
+                {words} words · keep it to 2–3 lines
+              </span>
+            </div>
+            <textarea rows={4} value={resume.objective}
+              placeholder="e.g., To secure a Brand Management Trainee role in the FMCG sector, leveraging my market research and consumer insight skills to drive brand growth and market share."
+              onChange={(e) => patch((d) => { d.objective = e.target.value; })}
+              className={`${inputClass(missingObj)} leading-relaxed`} />
+            <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
+              <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
+              Tip: mention your target role, industry sector, and top 2 functional strengths.
+            </p>
+          </div>
+        );
+      }
+
+      case 3: {
+        const s = resume.skills;
+        return (
+          <div className="space-y-5">
+            <div>
+              <Field label="Functional Skills" icon={Sparkles} audit={importAudit} value={s.functional}
+                placeholder="e.g., Brand management, market research, consumer insights, sales and distribution"
+                onChange={(v) => patch((d) => { d.skills.functional = v; })} />
+              <ChipPreview value={s.functional} tone="indigo" />
+            </div>
+            <div>
+              <Field label="Tools & Software" icon={Wrench} audit={importAudit} value={s.tools}
+                placeholder="e.g., Advanced Excel, Power BI, SPSS, Google Analytics, Canva"
+                onChange={(v) => patch((d) => { d.skills.tools = v; })} />
+              <ChipPreview value={s.tools} tone="violet" />
+            </div>
+            <div>
+              <Field label="Languages Known" icon={Languages} audit={importAudit} value={s.languages}
+                placeholder="e.g., English, Hindi, Marathi"
+                onChange={(v) => patch((d) => { d.skills.languages = v; })} />
+              <ChipPreview value={s.languages} tone="emerald" />
+            </div>
+          </div>
+        );
+      }
+
+      case 4:
+        return (
+          <div className="space-y-4">
+            <AuditNotice show={importAudit && !resume.education.some((e) => e.degreeAndInst.trim() || e.score.trim() || e.year.trim())}>
+              No Education entries were detected in your uploaded resume — please add your qualifications below.
+            </AuditNotice>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-slate-600">Add degrees and schooling in reverse chronological order (MBA → Graduation → HSC → SSC).</p>
+              <AddButton onClick={() => patch((d) => d.education.push({ degreeAndInst: '', score: '', year: '' }))}>Add Qualification</AddButton>
+            </div>
+            {resume.education.map((edu, i) => (
+              <div key={i} className="prs-card space-y-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <GraduationCap className="h-4 w-4 text-indigo-500" /> Qualification #{i + 1}
+                  </span>
+                  {resume.education.length > 1 && (
+                    <RemoveButton onClick={() => patch((d) => d.education.splice(i, 1))} />
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                  <div className="md:col-span-6">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600">
+                      Degree, Institution &amp; Board/University <MissingTag show={importAudit && !edu.degreeAndInst.trim()} text="Missing" />
+                    </label>
+                    <input value={edu.degreeAndInst} placeholder="e.g., MBA, Marketing, ABC Institute of Management, University of Mumbai"
+                      onChange={(e) => patch((d) => { d.education[i].degreeAndInst = e.target.value; })}
+                      className={inputClass(importAudit && !edu.degreeAndInst.trim())} />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600">
+                      CGPA / Percentage <MissingTag show={importAudit && !edu.score.trim()} text="Missing" />
+                    </label>
+                    <input value={edu.score} placeholder="e.g., CGPA 8.2 or 88%"
+                      onChange={(e) => patch((d) => { d.education[i].score = e.target.value; })}
+                      className={inputClass(importAudit && !edu.score.trim())} />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600">
+                      Year / Duration <MissingTag show={importAudit && !edu.year.trim()} text="Missing" />
+                    </label>
+                    <input value={edu.year} placeholder="e.g., 2025 – 2027"
+                      onChange={(e) => patch((d) => { d.education[i].year = e.target.value; })}
+                      className={inputClass(importAudit && !edu.year.trim())} />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+
+      case 5:
+        return (
+          <div className="space-y-5">
+            <AuditNotice show={importAudit && !resume.experience.items.some((e) => e.roleAndCompany.trim() || e.bullets.some((b) => b.trim()))}>
+              No Internships or Work Experience entries were found in your uploaded resume — please add them below if applicable.
+            </AuditNotice>
+            <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4">
+              <label className="mb-1 flex items-center text-sm font-semibold text-slate-800">
+                <Briefcase className="mr-1.5 h-4 w-4 text-indigo-500" /> Total Work Experience Summary (Optional)
+              </label>
+              <input value={resume.experience.totalExperience} placeholder="e.g., 24 months (leave blank if fresher)"
+                onChange={(e) => patch((d) => { d.experience.totalExperience = e.target.value; })}
+                className="prs-input w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm placeholder:text-slate-400 focus:border-indigo-500 sm:w-80" />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm font-semibold text-slate-700">Internships &amp; Full-Time Roles</span>
+              <AddButton onClick={() => patch((d) => d.experience.items.push({ roleAndCompany: '', duration: '', bullets: [''] }))}>Add Role</AddButton>
+            </div>
+            {resume.experience.items.map((exp, i) => (
+              <div key={i} className="prs-card space-y-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <Briefcase className="h-4 w-4 text-indigo-500" /> Role #{i + 1}
+                  </span>
+                  {resume.experience.items.length > 1 && (
+                    <RemoveButton label="Remove Role" onClick={() => patch((d) => d.experience.items.splice(i, 1))} />
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                  <div className="md:col-span-8">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600">
+                      Role Title, Company &amp; City <MissingTag show={importAudit && !exp.roleAndCompany.trim()} text="Missing" />
+                    </label>
+                    <input value={exp.roleAndCompany} placeholder="e.g., Summer Intern, Marketing, ABC Consumer Products Ltd, Mumbai"
+                      onChange={(e) => patch((d) => { d.experience.items[i].roleAndCompany = e.target.value; })}
+                      className={inputClass(importAudit && !exp.roleAndCompany.trim())} />
+                  </div>
+                  <div className="md:col-span-4">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600">
+                      Duration <MissingTag show={importAudit && !exp.duration.trim()} text="Missing" />
+                    </label>
+                    <input value={exp.duration} placeholder="e.g., Apr 2026 – Jun 2026"
+                      onChange={(e) => patch((d) => { d.experience.items[i].duration = e.target.value; })}
+                      className={inputClass(importAudit && !exp.duration.trim())} />
+                  </div>
+                </div>
+                <BulletRows bullets={exp.bullets} label="Key Responsibilities & Quantified Impact Bullets"
+                  placeholder="e.g., Analysed 12 months of sales data across 40 distributors…"
+                  onChange={(j, v) => patch((d) => { d.experience.items[i].bullets[j] = v; })}
+                  onAdd={() => patch((d) => d.experience.items[i].bullets.push(''))}
+                  onRemove={(j) => patch((d) => d.experience.items[i].bullets.splice(j, 1))} />
+              </div>
+            ))}
+          </div>
+        );
+
+      case 6:
+        return (
+          <div className="space-y-4">
+            <AuditNotice show={importAudit && !resume.projects.some((p) => p.title.trim() || p.bullets.some((b) => b.trim()))}>
+              No Projects were detected in your uploaded resume — please add your academic or live projects below.
+            </AuditNotice>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-slate-600">Add live corporate projects, capstone studies, or research initiatives.</p>
+              <AddButton onClick={() => patch((d) => d.projects.push({ title: '', duration: '', bullets: [''] }))}>Add Project</AddButton>
+            </div>
+            {resume.projects.map((proj, i) => (
+              <div key={i} className="prs-card space-y-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <FolderKanban className="h-4 w-4 text-indigo-500" /> Project #{i + 1}
+                  </span>
+                  {resume.projects.length > 1 && <RemoveButton onClick={() => patch((d) => d.projects.splice(i, 1))} />}
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                  <div className="md:col-span-8">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600">
+                      Project Title <MissingTag show={importAudit && !proj.title.trim()} text="Missing" />
+                    </label>
+                    <input value={proj.title} placeholder="e.g., Live Project: Go-to-market plan for a new snack brand"
+                      onChange={(e) => patch((d) => { d.projects[i].title = e.target.value; })}
+                      className={inputClass(importAudit && !proj.title.trim())} />
+                  </div>
+                  <div className="md:col-span-4">
+                    <label className="mb-1 block text-xs font-semibold text-slate-600">Duration</label>
+                    <input value={proj.duration} placeholder="e.g., Sep 2026 – Nov 2026"
+                      onChange={(e) => patch((d) => { d.projects[i].duration = e.target.value; })}
+                      className={inputClass(false)} />
+                  </div>
+                </div>
+                <BulletRows bullets={proj.bullets} label="Project Outcome / Methodology Bullets"
+                  placeholder="e.g., Built the launch plan from 200 consumer responses and a map of 6 competitors"
+                  onChange={(j, v) => patch((d) => { d.projects[i].bullets[j] = v; })}
+                  onAdd={() => patch((d) => d.projects[i].bullets.push(''))}
+                  onRemove={(j) => patch((d) => d.projects[i].bullets.splice(j, 1))} />
+              </div>
+            ))}
+          </div>
+        );
+
+      case 7:
+        return (
+          <div className="space-y-4">
+            <AuditNotice show={importAudit && !resume.leadership.some((l) => l.trim())}>
+              No Leadership roles or Achievements were found in your uploaded resume — please add your highlights below.
+            </AuditNotice>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-slate-600">Add positions of responsibility, case competition wins, and club leadership highlights.</p>
+              <AddButton onClick={() => patch((d) => d.leadership.push(''))}>Add Highlight</AddButton>
+            </div>
+            <div className="space-y-2.5">
+              {resume.leadership.map((item, i) => (
+                <div key={i} className="flex items-center gap-2.5">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-600">
+                    <Trophy className="h-3.5 w-3.5" />
+                  </span>
+                  <input value={item} placeholder="e.g., Marketing Club Member: organised 3 industry talks with 200+ attendees"
+                    onChange={(e) => patch((d) => { d.leadership[i] = e.target.value; })}
+                    className={`${inputClass(importAudit && !item.trim())} flex-1`} />
+                  {resume.leadership.length > 1 && (
+                    <button type="button" onClick={() => patch((d) => d.leadership.splice(i, 1))}
+                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+
+      case 8: {
+        const hasCert = resume.certifications.some((c) => c.nameAndIssuer.trim() || c.date.trim());
+        return (
+          <div className="space-y-6">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center text-sm font-bold text-slate-800">
+                  <Award className="mr-1.5 h-4 w-4 text-indigo-500" />
+                  Certifications <MissingTag show={importAudit && !hasCert} />
+                </label>
+                <AddButton onClick={() => patch((d) => d.certifications.push({ nameAndIssuer: '', date: '' }))}>Add Certification</AddButton>
+              </div>
+              {resume.certifications.map((cert, i) => (
+                <div key={i} className="grid grid-cols-1 items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50/80 p-3 sm:grid-cols-12">
+                  <div className="sm:col-span-8">
+                    <input value={cert.nameAndIssuer} placeholder="e.g., Google Analytics Certification, Google"
+                      onChange={(e) => patch((d) => { d.certifications[i].nameAndIssuer = e.target.value; })}
+                      className={inputClass(importAudit && !cert.nameAndIssuer.trim())} />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <input value={cert.date} placeholder="e.g., Jan 2026"
+                      onChange={(e) => patch((d) => { d.certifications[i].date = e.target.value; })}
+                      className={inputClass(false)} />
+                  </div>
+                  <div className="text-right sm:col-span-1">
+                    {resume.certifications.length > 1 && (
+                      <button type="button" onClick={() => patch((d) => d.certifications.splice(i, 1))}
+                        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="border-t border-slate-200 pt-5">
+              <Field label="Interests & Hobbies" icon={Sparkles} audit={importAudit} value={resume.interests}
+                placeholder="e.g., Trekking, reading business biographies, chess"
+                onChange={(v) => patch((d) => { d.interests = v; })} />
+              <ChipPreview value={resume.interests} tone="emerald" />
+            </div>
+          </div>
+        );
+      }
+
+      default:
+        return null;
+    }
+  };
+
+  const ring = 2 * Math.PI * 26;
+
+  return (
+    <div className="prs-root min-h-screen font-sans text-slate-800">
+      <style>{INTERNAL_CSS}</style>
+
+      {/* ---------- Header ---------- */}
+      <header className="no-print sticky top-0 z-30 border-b border-white/10 bg-slate-950/90 text-white shadow-lg shadow-slate-950/20 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 shadow-lg shadow-indigo-500/40">
+              <FileText className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-base font-bold leading-tight tracking-tight sm:text-lg">
+                ProResume <span className="prs-gradient-text">Studio</span>
+              </h1>
+              <p className="text-xs text-slate-400">Executive &amp; MBA Single-Page Resume Builder</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <span className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-slate-300 lg:inline-flex">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+              Session Storage Active
+            </span>
+            <button type="button" onClick={() => fileRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-2 text-xs font-semibold text-white shadow-md shadow-amber-500/30 transition hover:brightness-110 active:scale-[.98] sm:text-sm">
+              <Upload className="h-4 w-4" /> <span className="hidden sm:inline">Import Resume</span><span className="sm:hidden">Import</span>
+            </button>
+            <button type="button" onClick={loadSample}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-indigo-200 transition hover:bg-white/10 active:scale-[.98] sm:text-sm">
+              <Wand2 className="h-4 w-4" /> Load Sample
+            </button>
+            <button type="button" onClick={() => setShowReset(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 active:scale-[.98] sm:text-sm">
+              <Trash2 className="h-4 w-4" /> <span className="hidden sm:inline">Clear Data</span><span className="sm:hidden">Clear</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <input ref={fileRef} type="file" className="hidden"
+        accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        onChange={(e) => { processFile(e.target.files?.[0]); e.target.value = ''; }} />
+
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        {view === 'wizard' ? (
+          <div className="space-y-5">
+            {/* ---------- Hero / progress ---------- */}
+            <section className="prs-hero no-print relative overflow-hidden rounded-3xl text-white shadow-xl shadow-indigo-950/20">
+              <div className="relative flex flex-col gap-5 p-5 sm:p-7 md:flex-row md:items-center md:justify-between">
+                <div className="max-w-xl">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-indigo-100">
+                    <Sparkles className="h-3.5 w-3.5" /> Step {step} of {STEPS.length} · {stepObj.short}
+                  </span>
+                  <h2 className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">{stepObj.title}</h2>
+                  <p className="mt-1 text-sm text-indigo-200">{stepObj.hint}. Data auto-saves for this session — a refresh starts clean.</p>
+                  <div className="mt-4 h-2 w-full max-w-md overflow-hidden rounded-full bg-white/15">
+                    <div className="h-full rounded-full bg-gradient-to-r from-emerald-300 via-teal-300 to-indigo-300 transition-all duration-500"
+                      style={{ width: `${Math.round((step / STEPS.length) * 100)}%` }} />
+                  </div>
+                </div>
+                <div className="flex items-center gap-4">
+                  <div className="relative h-[72px] w-[72px] shrink-0">
+                    <svg viewBox="0 0 64 64" className="h-full w-full -rotate-90">
+                      <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(255,255,255,.15)" strokeWidth="7" />
+                      <circle cx="32" cy="32" r="26" fill="none" stroke="url(#prsRing)" strokeWidth="7" strokeLinecap="round"
+                        strokeDasharray={ring} strokeDashoffset={ring - (ring * completeness) / 100}
+                        style={{ transition: 'stroke-dashoffset .6s ease' }} />
+                      <defs>
+                        <linearGradient id="prsRing" x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0%" stopColor="#6ee7b7" /><stop offset="100%" stopColor="#818cf8" />
+                        </linearGradient>
+                      </defs>
+                    </svg>
+                    <div className="absolute inset-0 flex items-center justify-center text-sm font-bold">{completeness}%</div>
+                  </div>
+                  <div className="text-sm">
+                    <p className="font-semibold">Profile completeness</p>
+                    <p className="text-indigo-200">
+                      {missing.length === 0 ? 'Every section is filled — ready to build!' : `${missing.length} detail${missing.length > 1 ? 's' : ''} still missing`}
+                    </p>
+                    <p className="mt-1 inline-flex items-center gap-1 text-xs text-indigo-300">
+                      <ShieldCheck className="h-3.5 w-3.5" /> Everything stays in your browser
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* ---------- Missing details panel ---------- */}
+            {importAudit && !missingDismissed && missing.length > 0 && (
+              <section className="prs-pop rounded-3xl border border-amber-300 bg-gradient-to-br from-amber-50 to-orange-50 p-4 shadow-sm sm:p-5">
+                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white shadow-md shadow-amber-500/30">
+                      <AlertTriangle className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-bold text-amber-950 sm:text-base">Missing Details Detected in Imported Resume</h3>
+                        <span className="rounded-full bg-amber-200/80 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+                          {missing.length} field{missing.length > 1 ? 's' : ''} missing
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-amber-800 sm:text-sm">Click any missing item to jump straight to that step and fill it in:</p>
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => setMissingDismissed(true)}
+                    className="self-end rounded-lg px-2.5 py-1 text-xs font-medium text-amber-800 transition hover:bg-amber-100 sm:self-start">
+                    Dismiss
+                  </button>
+                </div>
+                <div className="mt-3.5 flex flex-wrap gap-2">
+                  {missing.map((m, i) => (
+                    <button key={i} type="button" onClick={() => goToStep(m.step)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-sm transition hover:bg-amber-100 active:scale-[.98]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
+                      Step {m.step}: {m.label}
+                      <ArrowRight className="h-3 w-3 text-amber-600" />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* ---------- Step rail + form ---------- */}
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[260px_1fr]">
+              <nav className="no-print lg:sticky lg:top-24 lg:self-start">
+                {/* Mobile / tablet pills */}
+                <div className="prs-scroll flex gap-2 overflow-x-auto pb-1 lg:hidden">
+                  {STEPS.map((s) => {
+                    const Icon = s.icon;
+                    const active = s.id === step;
+                    const warn = importAudit && stepsWithMissing.has(s.id);
+                    return (
+                      <button key={s.id} type="button" onClick={() => goToStep(s.id)}
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition active:scale-[.98] ${
+                          active
+                            ? 'border-indigo-600 bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                            : warn
+                              ? 'border-amber-300 bg-amber-50 text-amber-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}>
+                        <Icon className="h-3.5 w-3.5" /> {s.id}. {s.short}
+                        {warn && <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-amber-300' : 'bg-amber-600'}`} />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop rail */}
+                <ol className="hidden space-y-1 rounded-3xl border border-slate-200/80 bg-white/90 p-3 shadow-sm backdrop-blur lg:block">
+                  {STEPS.map((s) => {
+                    const Icon = s.icon;
+                    const active = s.id === step;
+                    const warn = importAudit && stepsWithMissing.has(s.id);
+                    const done = s.id < step && !warn;
+                    return (
+                      <li key={s.id}>
+                        <button type="button" onClick={() => goToStep(s.id)}
+                          className={`group flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition active:scale-[.99] ${
+                            active ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-600/30' : 'hover:bg-slate-50'
+                          }`}>
+                          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${
+                            active ? 'bg-white/20 text-white' : done ? 'bg-emerald-100 text-emerald-600' : warn ? 'bg-amber-100 text-amber-600' : 'bg-slate-100 text-slate-500 group-hover:bg-indigo-50 group-hover:text-indigo-600'
+                          }`}>
+                            {done ? <Check className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className={`block truncate text-sm font-semibold ${active ? 'text-white' : 'text-slate-800'}`}>
+                              {s.id}. {s.short}
+                            </span>
+                            <span className={`block truncate text-[11px] ${active ? 'text-indigo-200' : 'text-slate-400'}`}>{s.hint}</span>
+                          </span>
+                          {warn && <AlertTriangle className={`h-4 w-4 shrink-0 ${active ? 'text-amber-300' : 'text-amber-500'}`} />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  <li className="px-3 pb-1 pt-3 text-[11px] leading-relaxed text-slate-400">
+                    <ShieldCheck className="mr-1 inline h-3.5 w-3.5 text-emerald-500" />
+                    Private by design — parsing and exports happen entirely on this device.
+                  </li>
+                </ol>
+              </nav>
+
+              <section key={step} className="prs-step rounded-3xl border border-slate-200/80 bg-white/95 p-5 shadow-sm backdrop-blur sm:p-8">
+                <form onSubmit={(e) => { e.preventDefault(); if (step < STEPS.length) goToStep(step + 1); }}>
+                  {renderStep()}
+                  <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-6">
+                    <button type="button" disabled={step === 1} onClick={() => goToStep(step - 1)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 active:scale-[.98] disabled:pointer-events-none disabled:opacity-40">
+                      <ArrowLeft className="h-4 w-4" /> Previous
+                    </button>
+                    <div className="ml-auto flex flex-wrap items-center gap-2.5">
+                      {step < STEPS.length && (
+                        <button type="button" onClick={attemptBuild}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-800 transition hover:bg-indigo-100 active:scale-[.98]">
+                          <Eye className="h-4 w-4" /> Preview Anytime
+                        </button>
+                      )}
+                      {step < STEPS.length ? (
+                        <button type="submit"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-indigo-900 active:scale-[.98]">
+                          Save &amp; Next <ArrowRight className="h-4 w-4" />
+                        </button>
+                      ) : (
+                        <button type="button" onClick={attemptBuild}
+                          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-500/30 transition hover:brightness-110 active:scale-[.98]">
+                          <Sparkles className="h-4 w-4" /> Build Resume
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </form>
+              </section>
+            </div>
+          </div>
+        ) : (
+          /* ---------- Preview ---------- */
+          <div className="prs-step space-y-5">
+            <div className="no-print flex flex-col items-stretch justify-between gap-4 rounded-3xl border border-slate-200 bg-white/95 p-4 shadow-sm backdrop-blur sm:p-5 md:flex-row md:items-center">
+              <div className="flex items-center gap-3">
+                <button type="button" onClick={() => setView('wizard')}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 active:scale-[.98]">
+                  <ArrowLeft className="h-4 w-4" /> Edit Details
+                </button>
+                <div>
+                  <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 sm:text-lg">
+                    <CheckCircle2 className="h-5 w-5 text-emerald-500" /> Your Resume is Ready
+                  </h2>
+                  <p className="text-xs text-slate-500">Review the A4 layout below and export in your preferred format.</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button type="button" onClick={() => window.print()}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-[.98] sm:flex-none">
+                  <Printer className="h-4 w-4" /> Print
+                </button>
+                <button type="button" disabled={downloading === 'pdf'} onClick={() => download('pdf')}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-rose-500 to-red-500 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-rose-500/30 transition hover:brightness-110 active:scale-[.98] disabled:opacity-60 sm:flex-none">
+                  {downloading === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
+                  {downloading === 'pdf' ? 'Generating PDF…' : 'Download PDF'}
+                </button>
+                <button type="button" disabled={downloading === 'docx'} onClick={() => download('docx')}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-indigo-600/30 transition hover:brightness-110 active:scale-[.98] disabled:opacity-60 sm:flex-none">
+                  {downloading === 'docx' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                  {downloading === 'docx' ? 'Generating DOCX…' : 'Download DOCX'}
+                </button>
+              </div>
+            </div>
+
+            <div className="preview-scale-container rounded-3xl border border-slate-300/70 bg-slate-200/70 p-3 sm:p-6">
+              <ResumeSheet ref={sheetRef} state={resume} />
+            </div>
+          </div>
+        )}
+
+        <footer className="no-print mt-8 text-center text-xs text-slate-400">
+          ProResume Studio · Guided 8-step MBA &amp; corporate resume builder · Your data never leaves this browser session.
+        </footer>
+      </main>
+
+      {/* ---------- Parsing overlay ---------- */}
+      {parsing && (
+        <Modal>
+          <div className="text-center">
+            <Loader2 className="mx-auto h-11 w-11 animate-spin text-amber-500" />
+            <h3 className="mt-4 text-base font-bold text-slate-900">Extracting Text From Your Resume…</h3>
+            <p className="mt-1.5 text-xs text-slate-500">{parsing}</p>
+          </div>
+        </Modal>
+      )}
+
+      {/* ---------- Incomplete warning ---------- */}
+      {showIncomplete && (
+        <Modal wide>
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-lg font-bold text-slate-900">Some Resume Details Are Still Missing</h3>
+              <p className="mt-1 text-sm text-slate-600">
+                The following fields are currently blank. Completing them will make your resume match the executive template:
+              </p>
+              <ul className="mt-3 max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-amber-200 bg-amber-50/80 p-3 text-xs text-amber-900">
+                {missing.map((m, i) => (
+                  <li key={i} className="flex items-center justify-between gap-2">
+                    <span>• <strong>Step {m.step}:</strong> {m.label}</span>
+                    <button type="button" onClick={() => { setShowIncomplete(false); goToStep(m.step); }}
+                      className="font-semibold text-amber-700 underline transition hover:text-amber-950">
+                      Edit
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          <div className="mt-6 flex flex-wrap justify-end gap-3">
+            <button type="button" onClick={jumpToMissing}
+              className="rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-amber-500/30 transition hover:brightness-110 active:scale-[.98]">
+              Fill Missing Details
+            </button>
+            <button type="button" onClick={forcePreview}
+              className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-200 active:scale-[.98]">
+              Build Anyway
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* ---------- Reset confirmation ---------- */}
+      {showReset && (
+        <Modal>
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+            <Trash2 className="h-5 w-5" />
+          </div>
+          <h3 className="mt-4 text-lg font-bold text-slate-900">Clear Session Data?</h3>
+          <p className="mt-2 text-sm text-slate-600">
+            This will erase all details currently stored in your temporary browser session and reset the builder to step 1.
+          </p>
+          <div className="mt-6 flex justify-end gap-3">
+            <button type="button" onClick={() => setShowReset(false)}
+              className="rounded-xl bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-200 active:scale-[.98]">
+              Cancel
+            </button>
+            <button type="button" onClick={executeReset}
+              className="rounded-xl bg-gradient-to-r from-rose-500 to-red-500 px-4 py-2 text-sm font-semibold text-white shadow-md shadow-rose-500/30 transition hover:brightness-110 active:scale-[.98]">
+              Yes, Clear Everything
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* ---------- Toasts ---------- */}
+      <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col gap-2">
+        {toasts.map((t) => (
+          <div key={t.id}
+            className={`prs-toast pointer-events-auto flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium text-white shadow-lg ${
+              t.type === 'success'
+                ? 'border-emerald-500 bg-emerald-600'
+                : t.type === 'warning'
+                  ? 'border-amber-500 bg-amber-600'
+                  : 'border-slate-700 bg-slate-900'
+            }`}>
+            {t.type === 'success' ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : t.type === 'warning' ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <Sparkles className="h-4 w-4 shrink-0" />}
+            {t.message}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+   8. INTERNAL CSS (fonts, ambient background, A4 sheet, motion, print)
+   ============================================================================ */
+
+const INTERNAL_CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400&family=Inter:wght@400;500;600;700;800&display=swap');
+
+.prs-root {
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background:
+    radial-gradient(900px 480px at 8% -5%, rgba(99,102,241,.20), transparent 60%),
+    radial-gradient(800px 440px at 96% 0%, rgba(217,70,239,.14), transparent 60%),
+    radial-gradient(700px 500px at 50% 115%, rgba(20,184,166,.14), transparent 60%),
+    linear-gradient(180deg, #eef2ff 0%, #f1f5f9 42%, #f8fafc 100%);
+  background-attachment: fixed;
+}
+.prs-hero {
+  background:
+    radial-gradient(560px 260px at 88% -30%, rgba(217,70,239,.45), transparent 62%),
+    radial-gradient(520px 300px at -5% 120%, rgba(20,184,166,.40), transparent 62%),
+    linear-gradient(120deg, #0f172a 0%, #1e1b4b 46%, #312e81 100%);
+}
+.prs-gradient-text {
+  background: linear-gradient(90deg, #a5b4fc, #f0abfc, #5eead4);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.prs-input { outline: none; transition: border-color .18s ease, box-shadow .18s ease, background .18s ease; }
+.prs-input:focus { box-shadow: 0 0 0 4px rgba(99,102,241,.16); }
+.prs-card { transition: border-color .18s ease, box-shadow .18s ease; }
+.prs-card:focus-within { border-color: #c7d2fe; box-shadow: 0 10px 28px -16px rgba(79,70,229,.35); }
+.prs-scroll { scrollbar-width: none; }
+.prs-scroll::-webkit-scrollbar { display: none; }
+
+@keyframes prsFadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes prsPop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes prsFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes prsToast { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.prs-step { animation: prsFadeUp .38s ease both; }
+.prs-pop { animation: prsPop .28s ease both; }
+.prs-fade { animation: prsFade .22s ease both; }
+.prs-toast { animation: prsToast .3s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  .prs-step, .prs-pop, .prs-fade, .prs-toast { animation: none; }
+}
+
+/* A4 resume sheet — crisp preview & PDF export */
+.a4-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 12mm 14mm;
+  margin: 0 auto;
+  background: #ffffff;
+  color: #000000;
+  font-family: 'Carlito', 'Calibri', Arial, sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.32;
+  box-shadow: 0 18px 44px -12px rgba(15,23,42,.28);
+  box-sizing: border-box;
+}
+.resume-section-header {
+  font-size: 11pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .4px;
+  color: #0f172a;
+  border-bottom: 1.25px solid #1e293b;
+  padding-bottom: 2px;
+  margin-top: 10px;
+  margin-bottom: 5px;
+}
+.resume-bullet-list { list-style-type: disc; margin-left: 16px; margin-top: 2px; margin-bottom: 4px; }
+.resume-bullet-list li { margin-bottom: 2px; padding-left: 2px; }
+
+@media (max-width: 820px) {
+  .preview-scale-container { overflow-x: auto; }
+}
+@media print {
+  body { background: #ffffff !important; }
+  .no-print { display: none !important; }
+  .a4-sheet {
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 10mm 12mm !important;
+    width: 100% !important;
+    min-height: auto !important;
+  }
+  .preview-scale-container { background: none !important; border: none !important; padding: 0 !important; }
+}
+`;
