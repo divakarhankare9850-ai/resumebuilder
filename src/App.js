@@ -575,10 +575,10 @@ function BulletRows({ bullets, onChange, onAdd, onRemove, placeholder, label }) 
         <div key={i} className="flex items-center gap-2">
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
           <input value={b} placeholder={placeholder} onChange={(e) => onChange(i, e.target.value)}
-            className="prs-input flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-indigo-500" />
+            className="prs-input min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:border-indigo-500" />
           {bullets.length > 1 && (
             <button type="button" onClick={() => onRemove(i)} title="Remove bullet"
-              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
+              className="shrink-0 rounded-lg p-2.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
               <X className="h-4 w-4" />
             </button>
           )}
@@ -608,7 +608,7 @@ function ChipPreview({ value, tone = 'indigo' }) {
 function Modal({ children, wide = false }) {
   return (
     <div className="prs-fade fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-      <div className={`prs-pop w-full ${wide ? 'max-w-lg' : 'max-w-md'} rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl`}>
+      <div className={`prs-pop max-h-[92dvh] w-full overflow-y-auto ${wide ? 'max-w-lg' : 'max-w-md'} rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6`}>
         {children}
       </div>
     </div>
@@ -745,6 +745,58 @@ const ResumeSheet = React.forwardRef(function ResumeSheet({ state }, ref) {
   );
 });
 
+/**
+ * Responsive A4 preview: the sheet is a true 210mm page (~794px), which
+ * would force sideways scrolling on phones/tablets. This wrapper measures
+ * the available width and scales the sheet down to fit — like a PDF
+ * viewer — while keeping it full-size on desktop. `unscaled` temporarily
+ * restores 1:1 for PDF export so html2canvas captures at full quality.
+ */
+function ScaledResumePreview({ state, sheetRef, unscaled }) {
+  const wrapRef = useRef(null);
+  const [scale, setScale] = useState(1);
+  const [boxHeight, setBoxHeight] = useState(null);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const sheet = sheetRef.current;
+    if (!wrap || !sheet) return undefined;
+    const measure = () => {
+      const cs = window.getComputedStyle(wrap);
+      const avail = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const sheetW = sheet.offsetWidth || 794;
+      const next = unscaled ? 1 : Math.min(1, avail / sheetW);
+      setScale((prev) => (Math.abs(prev - next) < 0.001 ? prev : next));
+      const h = sheet.offsetHeight * next;
+      setBoxHeight((prev) => (prev !== null && Math.abs(prev - h) < 1 ? prev : h));
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (ro) { ro.observe(wrap); ro.observe(sheet); }
+    window.addEventListener('resize', measure);
+    window.addEventListener('orientationchange', measure);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('orientationchange', measure);
+    };
+  }, [sheetRef, unscaled, state]);
+
+  return (
+    <div ref={wrapRef}
+      className="preview-scale-container overflow-hidden rounded-3xl border border-slate-300/70 bg-slate-200/70 p-2 sm:p-6"
+      style={boxHeight ? { height: boxHeight + (window.innerWidth < 640 ? 16 : 48) } : undefined}>
+      <div style={{
+        width: '210mm', margin: '0 auto',
+        transform: `scale(${scale})`, transformOrigin: 'top center',
+        transition: unscaled ? 'none' : 'transform .25s ease',
+      }}>
+        <ResumeSheet ref={sheetRef} state={state} />
+      </div>
+    </div>
+  );
+}
+
 /* ============================================================================
    7. MAIN APP
    ============================================================================ */
@@ -840,6 +892,7 @@ export default function App() {
   const [downloading, setDownloading] = useState(null); // 'pdf' | 'docx'
   const [toasts, setToasts] = useState([]);
   const [uiReady, setUiReady] = useState(false);
+  const [previewUnscaled, setPreviewUnscaled] = useState(false);
   const fileRef = useRef(null);
   const sheetRef = useRef(null);
 
@@ -962,13 +1015,21 @@ export default function App() {
   const download = async (kind) => {
     setDownloading(kind);
     try {
-      if (kind === 'pdf') await exportPDF(sheetRef.current, resume);
+      if (kind === 'pdf') {
+        // Capture at true A4 size, not the phone-fitted scale.
+        setPreviewUnscaled(true);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await new Promise((r) => setTimeout(r, 60));
+        await exportPDF(sheetRef.current, resume);
+        setPreviewUnscaled(false);
+      }
       else await exportDOCX(resume);
       toast(`${kind.toUpperCase()} downloaded successfully!`, 'success');
     } catch (err) {
       console.error(`${kind} export error:`, err);
       toast(kind === 'pdf' ? 'PDF export hit an error. Try Print → Save as PDF.' : 'Failed to generate DOCX file.', 'warning');
     } finally {
+      setPreviewUnscaled(false);
       setDownloading(null);
     }
   };
@@ -1252,10 +1313,10 @@ export default function App() {
                   </span>
                   <input value={item} placeholder="e.g., Marketing Club Member: organised 3 industry talks with 200+ attendees"
                     onChange={(e) => patch((d) => { d.leadership[i] = e.target.value; })}
-                    className={`${inputClass(importAudit && !item.trim())} flex-1`} />
+                    className={`${inputClass(importAudit && !item.trim())} min-w-0 flex-1`} />
                   {resume.leadership.length > 1 && (
                     <button type="button" onClick={() => patch((d) => d.leadership.splice(i, 1))}
-                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
+                      className="shrink-0 rounded-lg p-2.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
                       <X className="h-4 w-4" />
                     </button>
                   )}
@@ -1292,7 +1353,7 @@ export default function App() {
                   <div className="text-right sm:col-span-1">
                     {resume.certifications.length > 1 && (
                       <button type="button" onClick={() => patch((d) => d.certifications.splice(i, 1))}
-                        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
+                        className="shrink-0 rounded-lg p-2.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
                         <X className="h-4 w-4" />
                       </button>
                     )}
@@ -1347,12 +1408,12 @@ export default function App() {
   }
 
   return (
-    <div className="prs-root min-h-screen font-sans text-slate-800">
+    <div className="prs-root min-h-screen min-h-[100dvh] font-sans text-slate-800">
       <style>{INTERNAL_CSS}</style>
 
       {/* ---------- Header ---------- */}
       <header className="no-print sticky top-0 z-30 border-b border-white/10 bg-slate-950/90 text-white shadow-lg shadow-slate-950/20 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 px-3 py-3 sm:gap-3 sm:px-6 sm:py-3.5 xl:max-w-7xl">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 shadow-lg shadow-indigo-500/40">
               <FileText className="h-5 w-5" />
@@ -1371,15 +1432,15 @@ export default function App() {
             </span>
             <button type="button" onClick={() => fileRef.current?.click()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-2 text-xs font-semibold text-white shadow-md shadow-amber-500/30 transition hover:brightness-110 active:scale-[.98] sm:text-sm">
-              <Upload className="h-4 w-4" /> <span className="hidden sm:inline">Import Resume</span><span className="sm:hidden">Import</span>
+              <Upload className="h-4 w-4" /> <span className="hidden min-[480px]:inline">Import Resume</span><span className="min-[480px]:hidden">Import</span>
             </button>
             <button type="button" onClick={loadSample}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-indigo-200 transition hover:bg-white/10 active:scale-[.98] sm:text-sm">
-              <Wand2 className="h-4 w-4" /> Load Sample
+              <Wand2 className="h-4 w-4" /> <span className="hidden min-[400px]:inline">Load Sample</span><span className="min-[400px]:hidden">Sample</span>
             </button>
             <button type="button" onClick={() => setShowReset(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 active:scale-[.98] sm:text-sm">
-              <Trash2 className="h-4 w-4" /> <span className="hidden sm:inline">Clear Data</span><span className="sm:hidden">Clear</span>
+              <Trash2 className="h-4 w-4" /> <span className="hidden min-[480px]:inline">Clear Data</span><span className="min-[480px]:hidden">Clear</span>
             </button>
           </div>
         </div>
@@ -1389,24 +1450,24 @@ export default function App() {
         accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         onChange={(e) => { processFile(e.target.files?.[0]); e.target.value = ''; }} />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-3 py-4 sm:px-6 sm:py-8 xl:max-w-7xl">
         {view === 'wizard' ? (
           <div className="space-y-5">
             {/* ---------- Hero / progress ---------- */}
-            <section className="prs-hero no-print relative overflow-hidden rounded-3xl text-white shadow-xl shadow-indigo-950/20">
-              <div className="relative flex flex-col gap-5 p-5 sm:p-7 md:flex-row md:items-center md:justify-between">
+            <section className="prs-hero no-print relative overflow-hidden rounded-2xl text-white shadow-xl shadow-indigo-950/20 sm:rounded-3xl">
+              <div className="relative flex flex-col gap-5 p-4 sm:p-7 md:flex-row md:items-center md:justify-between">
                 <div className="max-w-xl">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-indigo-100">
                     <Sparkles className="h-3.5 w-3.5" /> Step {step} of {STEPS.length} · {stepObj.short}
                   </span>
-                  <h2 className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">{stepObj.title}</h2>
+                  <h2 className="mt-3 text-[clamp(1.35rem,5.5vw,1.875rem)] font-bold leading-tight tracking-tight">{stepObj.title}</h2>
                   <p className="mt-1 text-sm text-indigo-200">{stepObj.hint}. Data auto-saves for this session — a refresh starts clean.</p>
                   <div className="mt-4 h-2 w-full max-w-md overflow-hidden rounded-full bg-white/15">
                     <div className="h-full rounded-full bg-gradient-to-r from-emerald-300 via-teal-300 to-indigo-300 transition-all duration-500"
                       style={{ width: `${Math.round((step / STEPS.length) * 100)}%` }} />
                   </div>
                 </div>
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-4">
                   <div className="relative h-[72px] w-[72px] shrink-0">
                     <svg viewBox="0 0 64 64" className="h-full w-full -rotate-90">
                       <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(255,255,255,.15)" strokeWidth="7" />
@@ -1474,14 +1535,14 @@ export default function App() {
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-[260px_1fr]">
               <nav className="no-print lg:sticky lg:top-24 lg:self-start">
                 {/* Mobile / tablet pills */}
-                <div className="prs-scroll flex gap-2 overflow-x-auto pb-1 lg:hidden">
+                <div className="prs-scroll -mx-3 flex snap-x gap-2 overflow-x-auto px-3 pb-1 sm:-mx-6 sm:px-6 lg:hidden">
                   {STEPS.map((s) => {
                     const Icon = s.icon;
                     const active = s.id === step;
                     const warn = importAudit && stepsWithMissing.has(s.id);
                     return (
                       <button key={s.id} type="button" onClick={() => goToStep(s.id)}
-                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-semibold transition active:scale-[.98] ${
+                        className={`inline-flex min-h-[40px] shrink-0 snap-start items-center gap-1.5 rounded-full border px-3.5 py-2.5 text-xs font-semibold transition active:scale-[.98] ${
                           active
                             ? 'border-indigo-600 bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                             : warn
@@ -1531,29 +1592,29 @@ export default function App() {
                 </ol>
               </nav>
 
-              <section key={step} className="prs-step rounded-3xl border border-slate-200/80 bg-white/95 p-5 shadow-sm backdrop-blur sm:p-8">
+              <section key={step} className="prs-step min-w-0 rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-sm backdrop-blur sm:rounded-3xl sm:p-8">
                 <form onSubmit={(e) => { e.preventDefault(); if (step < STEPS.length) goToStep(step + 1); }}>
                   {renderStep()}
-                  <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-6">
+                  <div className="mt-8 flex flex-col-reverse gap-3 border-t border-slate-200 pt-6 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
                     <button type="button" disabled={step === 1} onClick={() => goToStep(step - 1)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 active:scale-[.98] disabled:pointer-events-none disabled:opacity-40">
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 active:scale-[.98] disabled:pointer-events-none disabled:opacity-40 sm:justify-start">
                       <ArrowLeft className="h-4 w-4" /> Previous
                     </button>
-                    <div className="ml-auto flex flex-wrap items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2.5 sm:ml-auto">
                       {step < STEPS.length && (
                         <button type="button" onClick={attemptBuild}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-800 transition hover:bg-indigo-100 active:scale-[.98]">
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-sm font-semibold text-indigo-800 transition hover:bg-indigo-100 active:scale-[.98] sm:flex-none">
                           <Eye className="h-4 w-4" /> Preview Anytime
                         </button>
                       )}
                       {step < STEPS.length ? (
                         <button type="submit"
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-indigo-900 active:scale-[.98]">
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-6 py-2.5 text-sm font-semibold text-white shadow-md transition hover:bg-indigo-900 active:scale-[.98] sm:flex-none">
                           Save &amp; Next <ArrowRight className="h-4 w-4" />
                         </button>
                       ) : (
                         <button type="button" onClick={attemptBuild}
-                          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-500/30 transition hover:brightness-110 active:scale-[.98]">
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 px-6 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-500/30 transition hover:brightness-110 active:scale-[.98] sm:w-auto">
                           <Sparkles className="h-4 w-4" /> Build Resume
                         </button>
                       )}
@@ -1567,7 +1628,7 @@ export default function App() {
           /* ---------- Preview ---------- */
           <div className="prs-step space-y-5">
             <div className="no-print flex flex-col items-stretch justify-between gap-4 rounded-3xl border border-slate-200 bg-white/95 p-4 shadow-sm backdrop-blur sm:p-5 md:flex-row md:items-center">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
                 <button type="button" onClick={() => setView('wizard')}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 active:scale-[.98]">
                   <ArrowLeft className="h-4 w-4" /> Edit Details
@@ -1597,9 +1658,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="preview-scale-container rounded-3xl border border-slate-300/70 bg-slate-200/70 p-3 sm:p-6">
-              <ResumeSheet ref={sheetRef} state={resume} />
-            </div>
+            <ScaledResumePreview state={resume} sheetRef={sheetRef} unscaled={previewUnscaled} />
           </div>
         )}
 
@@ -1681,7 +1740,7 @@ export default function App() {
       )}
 
       {/* ---------- Toasts ---------- */}
-      <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col gap-2">
+      <div className="prs-toasts pointer-events-none fixed inset-x-3 bottom-3 z-50 flex flex-col gap-2 sm:inset-x-auto sm:bottom-5 sm:right-5 sm:max-w-sm">
         {toasts.map((t) => (
           <div key={t.id}
             className={`prs-toast pointer-events-auto flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium text-white shadow-lg ${
@@ -1777,8 +1836,17 @@ const INTERNAL_CSS = `
 .resume-bullet-list { list-style-type: disc; margin-left: 16px; margin-top: 2px; margin-bottom: 4px; }
 .resume-bullet-list li { margin-bottom: 2px; padding-left: 2px; }
 
-@media (max-width: 820px) {
-  .preview-scale-container { overflow-x: auto; }
+/* ---- Responsive safeguards (all devices) ---- */
+.prs-root { overflow-x: clip; }
+.prs-root img, .prs-root svg { max-width: 100%; }
+.prs-toasts { padding-bottom: env(safe-area-inset-bottom, 0px); }
+@media (max-width: 640px) {
+  /* 16px inputs stop iOS Safari auto-zooming on focus */
+  .prs-root .prs-input { font-size: 16px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  /* Short landscape phones: keep the hero compact */
+  .prs-hero h2 { font-size: 1.25rem; }
 }
 @media print {
   body { background: #ffffff !important; }
@@ -1790,6 +1858,7 @@ const INTERNAL_CSS = `
     width: 100% !important;
     min-height: auto !important;
   }
-  .preview-scale-container { background: none !important; border: none !important; padding: 0 !important; }
+  .preview-scale-container { background: none !important; border: none !important; padding: 0 !important; height: auto !important; overflow: visible !important; }
+  .preview-scale-container > div { transform: none !important; width: 100% !important; }
 }
 `;
