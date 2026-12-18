@@ -30,6 +30,30 @@ import {
   Sparkles, Target, Trash2, Trophy, Upload, User, Wand2, Wrench, X,
 } from 'lucide-react';
 
+/**
+ * Viewport meta — CRITICAL for responsiveness on phones/tablets.
+ * Without <meta name="viewport" content="width=device-width, …"> in
+ * index.html, mobile browsers assume the page is ~980px wide and shrink
+ * the DESKTOP layout to fit the screen: two-column forms, side-by-side
+ * hero, tiny text — no responsive breakpoint ever triggers. Since this
+ * is a single-file component, inject/fix the tag here at import time
+ * (before first render) so it works even if index.html is missing it.
+ * Adding the same tag directly to index.html is still the cleanest
+ * permanent fix; this makes the file correct either way.
+ */
+function ensureViewportMeta() {
+  if (typeof document === 'undefined') return;
+  let meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'viewport';
+    document.head.appendChild(meta);
+  }
+  const desired = 'width=device-width, initial-scale=1.0, viewport-fit=cover';
+  if (meta.getAttribute('content') !== desired) meta.setAttribute('content', desired);
+}
+ensureViewportMeta();
+
 /* ============================================================================
    1. CONSTANTS, STATE SHAPES & SAMPLE DATA
    ============================================================================ */
@@ -899,6 +923,7 @@ export default function App() {
   /* Wait for Tailwind (project setup or CDN fallback) before first paint
      of the real UI, so it never flashes unstyled. */
   useEffect(() => {
+    ensureViewportMeta();
     let cancelled = false;
     ensureTailwind().then(() => { if (!cancelled) setUiReady(true); });
     return () => { cancelled = true; };
